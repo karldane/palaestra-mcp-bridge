@@ -232,6 +232,8 @@ func (h *Handler) AdminBackendsCreateHandler(w http.ResponseWriter, r *http.Requ
 
 	id := strings.TrimSpace(r.FormValue("id"))
 	command := strings.TrimSpace(r.FormValue("command"))
+	transport := strings.TrimSpace(r.FormValue("transport"))
+	backendURL := strings.TrimSpace(r.FormValue("url"))
 	minPoolSizeStr := r.FormValue("min_pool_size")
 	maxPoolSizeStr := r.FormValue("max_pool_size")
 	toolPrefix := strings.TrimSpace(r.FormValue("tool_prefix"))
@@ -246,13 +248,39 @@ func (h *Handler) AdminBackendsCreateHandler(w http.ResponseWriter, r *http.Requ
 	noKeysRequired := r.FormValue("no_keys_required") == "on"
 	skipJustification := r.FormValue("skip_justification") == "on"
 
-	// Validate backend ID: alphanumeric, dashes, underscores, max 50 chars
-	if id == "" || command == "" {
-		http.Redirect(w, r, "/web/admin/backends?error=ID+and+command+required", http.StatusSeeOther)
+	// Validate backend ID
+	if id == "" {
+		http.Redirect(w, r, "/web/admin/backends?error=Backend+ID+required", http.StatusSeeOther)
 		return
 	}
 	if !isValidBackendID(id) {
 		http.Redirect(w, r, "/web/admin/backends?error=Invalid+backend+ID:+use+only+letters,+numbers,+dashes,+and+underscores", http.StatusSeeOther)
+		return
+	}
+
+	// Transport-specific validation.
+	if transport == "" {
+		transport = "stdio"
+	}
+	switch transport {
+	case "stdio":
+		if command == "" {
+			http.Redirect(w, r, "/web/admin/backends?error=Command+required+for+local+backend", http.StatusSeeOther)
+			return
+		}
+		backendURL = ""
+	case "streamable_http":
+		if backendURL == "" {
+			http.Redirect(w, r, "/web/admin/backends?error=URL+required+for+remote+backend", http.StatusSeeOther)
+			return
+		}
+		if u, err := url.Parse(backendURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			http.Redirect(w, r, "/web/admin/backends?error=Invalid+URL:+must+be+a+valid+http(s)+URL", http.StatusSeeOther)
+			return
+		}
+		command = ""
+	default:
+		http.Redirect(w, r, "/web/admin/backends?error=Unknown+transport+type", http.StatusSeeOther)
 		return
 	}
 
@@ -274,6 +302,8 @@ func (h *Handler) AdminBackendsCreateHandler(w http.ResponseWriter, r *http.Requ
 	b := &store.Backend{
 		ID:                  id,
 		Command:             command,
+		Transport:           transport,
+		URL:                 backendURL,
 		PoolSize:            minPoolSize,
 		MinPoolSize:         minPoolSize,
 		MaxPoolSize:         maxPoolSize,
@@ -304,6 +334,8 @@ func (h *Handler) AdminBackendsEditHandler(w http.ResponseWriter, r *http.Reques
 
 	id := r.FormValue("id")
 	command := strings.TrimSpace(r.FormValue("command"))
+	transport := strings.TrimSpace(r.FormValue("transport"))
+	backendURL := strings.TrimSpace(r.FormValue("url"))
 	minPoolSizeStr := r.FormValue("min_pool_size")
 	maxPoolSizeStr := r.FormValue("max_pool_size")
 	toolPrefix := strings.TrimSpace(r.FormValue("tool_prefix"))
@@ -319,12 +351,38 @@ func (h *Handler) AdminBackendsEditHandler(w http.ResponseWriter, r *http.Reques
 	skipJustification := r.FormValue("skip_justification") == "on"
 
 	// Validate inputs
-	if id == "" || command == "" {
-		http.Redirect(w, r, "/web/admin/backends?error=ID+and+command+required", http.StatusSeeOther)
+	if id == "" {
+		http.Redirect(w, r, "/web/admin/backends?error=Backend+ID+required", http.StatusSeeOther)
 		return
 	}
 	if !isValidBackendID(id) {
 		http.Redirect(w, r, "/web/admin/backends?error=Invalid+backend+ID", http.StatusSeeOther)
+		return
+	}
+
+	// Transport-specific validation.
+	if transport == "" {
+		transport = "stdio"
+	}
+	switch transport {
+	case "stdio":
+		if command == "" {
+			http.Redirect(w, r, "/web/admin/backends?error=Command+required+for+local+backend", http.StatusSeeOther)
+			return
+		}
+		backendURL = ""
+	case "streamable_http":
+		if backendURL == "" {
+			http.Redirect(w, r, "/web/admin/backends?error=URL+required+for+remote+backend", http.StatusSeeOther)
+			return
+		}
+		if u, err := url.Parse(backendURL); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			http.Redirect(w, r, "/web/admin/backends?error=Invalid+URL:+must+be+a+valid+http(s)+URL", http.StatusSeeOther)
+			return
+		}
+		command = ""
+	default:
+		http.Redirect(w, r, "/web/admin/backends?error=Unknown+transport+type", http.StatusSeeOther)
 		return
 	}
 
@@ -377,6 +435,8 @@ func (h *Handler) AdminBackendsEditHandler(w http.ResponseWriter, r *http.Reques
 	b := &store.Backend{
 		ID:                  id,
 		Command:             command,
+		Transport:           transport,
+		URL:                 backendURL,
 		PoolSize:            minPoolSize,
 		MinPoolSize:         minPoolSize,
 		MaxPoolSize:         maxPoolSize,

@@ -89,13 +89,18 @@
     <h2>Backends</h2>
     {{if .Data}}
     {{range .Data}}
-    <div class="backend-card" data-env='{{.Env | json}}' data-env-mappings='{{.EnvMappings | json}}' data-tool-hints='{{.ToolHints | json}}' data-backend-instructions='{{.BackendInstructions | json}}' data-is-system="{{.IsSystem}}" data-min-pool="{{.MinPoolSize}}" data-max-pool="{{.MaxPoolSize}}" data-self-reporting="{{.SelfReporting}}" data-no-keys-required="{{.NoKeysRequired}}" data-skip-justification="{{.SkipJustification}}" data-id="{{.ID}}" data-command="{{.Command | json}}" data-precache-error='{{.PrecacheError | json}}'>
+    <div class="backend-card" data-env='{{.Env | json}}' data-env-mappings='{{.EnvMappings | json}}' data-tool-hints='{{.ToolHints | json}}' data-backend-instructions='{{.BackendInstructions | json}}' data-is-system="{{.IsSystem}}" data-min-pool="{{.MinPoolSize}}" data-max-pool="{{.MaxPoolSize}}" data-self-reporting="{{.SelfReporting}}" data-no-keys-required="{{.NoKeysRequired}}" data-skip-justification="{{.SkipJustification}}" data-id="{{.ID}}" data-transport="{{.Transport}}" data-url="{{.URL | json}}" data-command="{{.Command | json}}" data-precache-error='{{.PrecacheError | json}}'>
       <div class="backend-info">
         <div class="backend-title">
           {{.ID}}
           {{if .IsSystem}}<span class="badge badge-disabled">system</span>{{end}}
+          {{if eq .Transport "streamable_http"}}<span class="badge badge-user">remote</span>{{end}}
         </div>
+        {{if eq .Transport "streamable_http"}}
+        <div class="backend-command">{{.URL}}</div>
+        {{else}}
         <div class="backend-command">{{.Command}}</div>
+        {{end}}
         <div class="backend-meta">
           {{if .Enabled}}<span class="badge badge-enabled">enabled</span>{{else}}<span class="badge badge-disabled">disabled</span>{{end}}
           {{if .SelfReporting}}<span class="badge badge-enabled">self-reporting</span>{{end}}
@@ -211,32 +216,55 @@
   <div class="card" id="backend-form">
     <h2 id="form-title">Create Backend</h2>
     <form method="post" id="backend-form-el" action="/web/admin/backends/create">
+      <div class="form-row">
+        <label>Connection Type</label>
+        <div style="display:flex;gap:1.5rem;align-items:center;">
+          <label style="display:flex;align-items:center;gap:0.4rem;">
+            <input type="radio" name="transport" value="stdio" id="transport-stdio" checked onchange="toggleTransport()">
+            Local Command
+          </label>
+          <label style="display:flex;align-items:center;gap:0.4rem;">
+            <input type="radio" name="transport" value="streamable_http" id="transport-http" onchange="toggleTransport()">
+            Remote URL
+          </label>
+        </div>
+        <small class="text-muted">A local command spawns an MCP server as a child process. A remote URL connects to a hosted Streamable HTTP MCP server (e.g. New Relic).</small>
+      </div>
       <div class="grid-2">
         <div class="form-row">
           <label for="backend-id">ID</label>
           <input type="text" id="backend-id" name="id" placeholder="e.g. atlassian" required>
         </div>
         <div class="form-row">
-          <label for="min_pool_size">Min Pool Size</label>
-          <input type="number" id="min_pool_size" name="min_pool_size" value="1" min="1">
-        </div>
-      </div>
-      <div class="grid-2">
-        <div class="form-row">
-          <label for="max_pool_size">Max Pool Size</label>
-          <input type="number" id="max_pool_size" name="max_pool_size" value="1" min="1" placeholder="0=unlimited">
-          <small class="text-muted">Set same as Min for fixed size, 0 for unlimited</small>
-        </div>
-      </div>
-      <div class="form-row">
-        <label for="command">Command</label>
-        <input type="text" id="command" name="command" placeholder="e.g. npx -y @modelcontextprotocol/server-atlassian --stdio" required>
-      </div>
-      <div class="grid-2">
-        <div class="form-row">
           <label for="tool_prefix">Tool Prefix</label>
           <input type="text" id="tool_prefix" name="tool_prefix" placeholder="e.g. atlassian">
         </div>
+      </div>
+      <div id="stdio-fields">
+        <div class="grid-2">
+          <div class="form-row">
+            <label for="min_pool_size">Min Pool Size</label>
+            <input type="number" id="min_pool_size" name="min_pool_size" value="1" min="1">
+          </div>
+          <div class="form-row">
+            <label for="max_pool_size">Max Pool Size</label>
+            <input type="number" id="max_pool_size" name="max_pool_size" value="1" min="1" placeholder="0=unlimited">
+            <small class="text-muted">Set same as Min for fixed size, 0 for unlimited</small>
+          </div>
+        </div>
+        <div class="form-row">
+          <label for="command">Command</label>
+          <input type="text" id="command" name="command" placeholder="e.g. npx -y @modelcontextprotocol/server-atlassian --stdio" required>
+        </div>
+      </div>
+      <div id="http-fields" style="display:none;">
+        <div class="form-row">
+          <label for="url">Server URL</label>
+          <input type="text" id="url" name="url" placeholder="e.g. https://mcp.newrelic.com/mcp/" required>
+          <small class="text-muted">Endpoint of a hosted Streamable HTTP MCP server. Uses a single shared session per user (pool size is fixed at 1).</small>
+        </div>
+      </div>
+      <div class="grid-2">
         <div class="form-row" style="display:flex;align-items:center;gap:0.5rem;padding-top:1.5rem;">
           <input type="checkbox" id="enabled" name="enabled" checked>
           <label for="enabled" class="checkbox-label">Enabled</label>
@@ -260,7 +288,7 @@
       <div class="form-row">
         <label for="env">Environment Template (JSON)</label>
         <textarea id="env" name="env" placeholder='{"ATLASSIAN_DOMAIN":"","ATLASSIAN_EMAIL":"","ATLASSIAN_API_TOKEN":""}'>{}</textarea>
-        <small class="text-muted">
+        <small class="text-muted" id="env-help">
           Values may contain template expressions resolved at spawn time from the authenticated user's record.<br>
           <strong>Fields:</strong> <code>{{"{{"}}users.email{{"}}"}}</code> &nbsp; <code>{{"{{"}}users.username{{"}}"}}</code> &nbsp; <code>{{"{{"}}users.id{{"}}"}}</code> &nbsp; <code>{{"{{"}}users.role{{"}}"}}</code><br>
           <strong>Functions:</strong> <code>|sanitised</code> &nbsp; <code>|hashed</code> &nbsp; <code>|lower</code> &nbsp; <code>|upper</code> &nbsp; <code>|urlencoded</code><br>
@@ -270,7 +298,7 @@
       <div class="form-row">
         <label for="env_mappings">Environment Mappings (JSON)</label>
         <textarea id="env_mappings" name="env_mappings" placeholder='{"API_KEY":"KUBECONFIG_CONTENT","NAMESPACE":"KUBE_NAMESPACE"}'>{}</textarea>
-        <small class="text-muted">Maps user token keys to backend-specific env var names. E.g., user sets "API_KEY", backend receives "KUBECONFIG_CONTENT".</small>
+        <small class="text-muted" id="env-mappings-help">Maps user token keys to backend-specific env var names. E.g., user sets "API_KEY", backend receives "KUBECONFIG_CONTENT".</small>
       </div>
       <div class="form-row">
         <label for="tool_hints">Tool Usage Hints</label>
@@ -293,6 +321,24 @@
 </div>
 
 <script>
+function toggleTransport() {
+  var isHTTP = document.getElementById('transport-http').checked;
+  document.getElementById('stdio-fields').style.display = isHTTP ? 'none' : '';
+  document.getElementById('http-fields').style.display = isHTTP ? '' : 'none';
+  document.getElementById('command').required = !isHTTP;
+  document.getElementById('url').required = isHTTP;
+  if (isHTTP) {
+    document.getElementById('env-help').textContent = 'Static HTTP headers sent on every request (e.g. {"include-tags":"discovery,alerting"}).';
+    document.getElementById('env-mappings-help').textContent = 'Maps user token keys to HTTP header names. E.g., user sets "NEWRELIC" token, it is sent as the "api-key" header.';
+  } else {
+    document.getElementById('env-help').innerHTML = 'Values may contain template expressions resolved at spawn time from the authenticated user\'s record.<br>' +
+      '<strong>Fields:</strong> <code>{{"{{"}}users.email{{"}}"}}</code> &nbsp; <code>{{"{{"}}users.username{{"}}"}}</code> &nbsp; <code>{{"{{"}}users.id{{"}}"}}</code> &nbsp; <code>{{"{{"}}users.role{{"}}"}}</code><br>' +
+      '<strong>Functions:</strong> <code>|sanitised</code> &nbsp; <code>|hashed</code> &nbsp; <code>|lower</code> &nbsp; <code>|upper</code> &nbsp; <code>|urlencoded</code><br>' +
+      '<strong>Example:</strong> <code>"MONGO_DATABASE": "{{"{{"}}users.email|sanitised{{"}}"}}"</code>';
+    document.getElementById('env-mappings-help').textContent = 'Maps user token keys to backend-specific env var names. E.g., user sets "API_KEY", backend receives "KUBECONFIG_CONTENT".';
+  }
+}
+
 // Simple inline edit: populate the create form with existing values and switch
 // the action to the edit endpoint. No separate edit page needed.
 function editBackend(id) {
@@ -320,8 +366,20 @@ function editBackend(id) {
   idField.readOnly = true;
   idField.style.background = '#f3f4f6';
 
-  // Get command from data attribute
+  // Set transport radio based on stored value
+  var transport = card.getAttribute('data-transport') || 'stdio';
+  if (transport === 'streamable_http') {
+    document.getElementById('transport-http').checked = true;
+    document.getElementById('transport-stdio').checked = false;
+  } else {
+    document.getElementById('transport-stdio').checked = true;
+    document.getElementById('transport-http').checked = false;
+  }
+  toggleTransport();
+
+  // Get command and url from data attributes
   document.getElementById('command').value = getAttr('data-command');
+  document.getElementById('url').value = getAttr('data-url');
 
   var minPool = card.getAttribute('data-min-pool');
   var maxPool = card.getAttribute('data-max-pool');
@@ -355,11 +413,15 @@ function editBackend(id) {
   // Disable fields for system backends
   document.getElementById('command').readOnly = isSystem;
   document.getElementById('command').style.background = isSystem ? '#f3f4f6' : '';
+  document.getElementById('url').readOnly = isSystem;
+  document.getElementById('url').style.background = isSystem ? '#f3f4f6' : '';
   document.getElementById('min_pool_size').readOnly = isSystem;
   document.getElementById('min_pool_size').style.background = isSystem ? '#f3f4f6' : '';
   document.getElementById('max_pool_size').readOnly = isSystem;
   document.getElementById('max_pool_size').style.background = isSystem ? '#f3f4f6' : '';
   document.getElementById('enabled').disabled = isSystem;
+  document.getElementById('transport-stdio').disabled = isSystem;
+  document.getElementById('transport-http').disabled = isSystem;
 
   document.getElementById('form-submit-btn').textContent = 'Update Backend';
   document.getElementById('form-cancel-btn').style.display = 'inline-block';
@@ -379,6 +441,9 @@ function cancelEdit() {
   document.getElementById('command').value = '';
   document.getElementById('command').readOnly = false;
   document.getElementById('command').style.background = '';
+  document.getElementById('url').value = '';
+  document.getElementById('url').readOnly = false;
+  document.getElementById('url').style.background = '';
   document.getElementById('min_pool_size').value = '1';
   document.getElementById('min_pool_size').readOnly = false;
   document.getElementById('min_pool_size').style.background = '';
@@ -396,6 +461,12 @@ function cancelEdit() {
   document.getElementById('tool_hints').value = '';
   document.getElementById('backend_instructions').value = '';
   document.getElementById('env-preview').style.display = 'none';
+
+  document.getElementById('transport-stdio').checked = true;
+  document.getElementById('transport-http').checked = false;
+  document.getElementById('transport-stdio').disabled = false;
+  document.getElementById('transport-http').disabled = false;
+  toggleTransport();
 
   document.getElementById('form-submit-btn').textContent = 'Create Backend';
   document.getElementById('form-cancel-btn').style.display = 'none';

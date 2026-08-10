@@ -1147,6 +1147,41 @@ func TestAdminBackends_ListsBackends(t *testing.T) {
 	}
 }
 
+func TestAdminBackends_ListsHTTPBackend(t *testing.T) {
+	h, st := testHandler(t)
+	defer st.Close()
+
+	seedAdmin(t, st)
+	st.CreateBackend(&store.Backend{
+		ID: "newrelic", Transport: "streamable_http", URL: "https://mcp.newrelic.com/mcp/",
+		PoolSize: 1, Env: "{}", Enabled: true,
+	})
+	mux := http.NewServeMux()
+	h.Register(mux)
+	cookie := loginCookie(t, h, mux, "admin@test.com", "secret")
+
+	req := authedRequest(http.MethodGet, "/web/admin/backends", "", cookie)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", w.Code)
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, "newrelic") {
+		t.Error("expected backend in list")
+	}
+	if !strings.Contains(body, "remote") {
+		t.Error("expected remote badge for streamable_http backend")
+	}
+	if !strings.Contains(body, "https://mcp.newrelic.com/mcp/") {
+		t.Error("expected URL shown for streamable_http backend")
+	}
+	if !strings.Contains(body, `data-transport="streamable_http"`) {
+		t.Error("expected data-transport attribute for edit populate")
+	}
+}
+
 func TestAdminBackends_EncryptionBadge(t *testing.T) {
 	h, st := testHandler(t)
 	defer st.Close()
@@ -1277,6 +1312,138 @@ func TestAdminBackends_Create_DefaultValues(t *testing.T) {
 	}
 	if b.Enabled {
 		t.Error("expected enabled=false when checkbox omitted")
+	}
+}
+
+func TestAdminBackends_Create_HTTPTransport(t *testing.T) {
+	h, st := testHandler(t)
+	defer st.Close()
+
+	seedAdmin(t, st)
+	mux := http.NewServeMux()
+	h.Register(mux)
+	cookie := loginCookie(t, h, mux, "admin@test.com", "secret")
+
+	form := url.Values{
+		"id":        {"newrelic"},
+		"transport": {"streamable_http"},
+		"url":       {"https://mcp.newrelic.com/mcp/"},
+		"env":       {`{"include-tags":"discovery"}`},
+		"enabled":   {"on"},
+	}
+	req := authedRequest(http.MethodPost, "/web/admin/backends/create", form.Encode(), cookie)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("expected 303, got %d", w.Code)
+	}
+
+	b, err := st.GetBackend("newrelic")
+	if err != nil {
+		t.Fatalf("backend not found: %v", err)
+	}
+	if b.Transport != "streamable_http" {
+		t.Errorf("expected transport streamable_http, got %q", b.Transport)
+	}
+	if b.URL != "https://mcp.newrelic.com/mcp/" {
+		t.Errorf("expected url, got %q", b.URL)
+	}
+	if !b.Enabled {
+		t.Error("expected enabled")
+	}
+}
+
+func TestAdminBackends_Create_HTTPMissingURL(t *testing.T) {
+	h, st := testHandler(t)
+	defer st.Close()
+
+	seedAdmin(t, st)
+	mux := http.NewServeMux()
+	h.Register(mux)
+	cookie := loginCookie(t, h, mux, "admin@test.com", "secret")
+
+	form := url.Values{
+		"id":        {"newrelic"},
+		"transport": {"streamable_http"},
+	}
+	req := authedRequest(http.MethodPost, "/web/admin/backends/create", form.Encode(), cookie)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+
+	loc := w.Result().Header.Get("Location")
+	if !strings.Contains(loc, "error=") {
+		t.Error("expected error redirect for missing URL")
+	}
+	if _, err := st.GetBackend("newrelic"); err == nil {
+		t.Error("backend should not have been created")
+	}
+}
+
+func TestAdminBackends_Create_HTTPInvalidURL(t *testing.T) {
+	h, st := testHandler(t)
+	defer st.Close()
+
+	seedAdmin(t, st)
+	mux := http.NewServeMux()
+	h.Register(mux)
+	cookie := loginCookie(t, h, mux, "admin@test.com", "secret")
+
+	form := url.Values{
+		"id":        {"newrelic"},
+		"transport": {"streamable_http"},
+		"url":       {"not-a-url"},
+	}
+	req := authedRequest(http.MethodPost, "/web/admin/backends/create", form.Encode(), cookie)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+
+	loc := w.Result().Header.Get("Location")
+	if !strings.Contains(loc, "error=") {
+		t.Error("expected error redirect for invalid URL")
+	}
+	if _, err := st.GetBackend("newrelic"); err == nil {
+		t.Error("backend should not have been created")
+	}
+}
+
+func TestAdminBackends_Edit_HTTPTransport(t *testing.T) {
+	h, st := testHandler(t)
+	defer st.Close()
+
+	seedAdmin(t, st)
+	st.CreateBackend(&store.Backend{
+		ID: "nr", Transport: "streamable_http", URL: "https://mcp.newrelic.com/mcp/",
+		PoolSize: 1, Env: "{}", Enabled: true,
+	})
+
+	mux := http.NewServeMux()
+	h.Register(mux)
+	cookie := loginCookie(t, h, mux, "admin@test.com", "secret")
+
+	form := url.Values{
+		"id":        {"nr"},
+		"transport": {"streamable_http"},
+		"url":       {"https://mcp.eu.newrelic.com/mcp/"},
+		"env":       {`{}`},
+		"enabled":   {"on"},
+	}
+	req := authedRequest(http.MethodPost, "/web/admin/backends/edit", form.Encode(), cookie)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("expected 303, got %d", w.Code)
+	}
+	b, err := st.GetBackend("nr")
+	if err != nil {
+		t.Fatalf("backend not found: %v", err)
+	}
+	if b.URL != "https://mcp.eu.newrelic.com/mcp/" {
+		t.Errorf("expected updated url, got %q", b.URL)
+	}
+	if b.Transport != "streamable_http" {
+		t.Errorf("expected transport preserved, got %q", b.Transport)
 	}
 }
 
