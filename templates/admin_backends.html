@@ -89,12 +89,12 @@
     <h2>Backends</h2>
     {{if .Data}}
     {{range .Data}}
-    <div class="backend-card" data-env='{{.Env | json}}' data-env-mappings='{{.EnvMappings | json}}' data-tool-hints='{{.ToolHints | json}}' data-backend-instructions='{{.BackendInstructions | json}}' data-is-system="{{.IsSystem}}" data-min-pool="{{.MinPoolSize}}" data-max-pool="{{.MaxPoolSize}}" data-self-reporting="{{.SelfReporting}}" data-no-keys-required="{{.NoKeysRequired}}" data-skip-justification="{{.SkipJustification}}" data-id="{{.ID}}" data-transport="{{.Transport}}" data-url="{{.URL | json}}" data-command="{{.Command | json}}" data-precache-error='{{.PrecacheError | json}}'>
+    <div class="backend-card" data-env='{{.Env | json}}' data-env-mappings='{{.EnvMappings | json}}' data-tool-hints='{{.ToolHints | json}}' data-backend-instructions='{{.BackendInstructions | json}}' data-is-system="{{.IsSystem}}" data-min-pool="{{.MinPoolSize}}" data-max-pool="{{.MaxPoolSize}}" data-self-reporting="{{.SelfReporting}}" data-no-keys-required="{{.NoKeysRequired}}" data-skip-justification="{{.SkipJustification}}" data-id="{{.ID}}" data-transport="{{.Transport}}" data-endpoint="{{.URL | json}}" data-command="{{.Command | json}}" data-tool-prefix='{{.ToolPrefix | json}}' data-precache-error='{{.PrecacheError | json}}'>
       <div class="backend-info">
         <div class="backend-title">
           {{.ID}}
           {{if .IsSystem}}<span class="badge badge-disabled">system</span>{{end}}
-          {{if eq .Transport "streamable_http"}}<span class="badge badge-user">remote</span>{{end}}
+          {{if eq .Transport "streamable_http"}}<span class="badge badge-remote">remote</span>{{end}}
         </div>
         {{if eq .Transport "streamable_http"}}
         <div class="backend-command">{{.URL}}</div>
@@ -377,18 +377,17 @@ function editBackend(id) {
   }
   toggleTransport();
 
-  // Get command and url from data attributes
+  // Get command and endpoint from data attributes
   document.getElementById('command').value = getAttr('data-command');
-  document.getElementById('url').value = getAttr('data-url');
+  document.getElementById('url').value = getAttr('data-endpoint');
 
   var minPool = card.getAttribute('data-min-pool');
   var maxPool = card.getAttribute('data-max-pool');
   document.getElementById('min_pool_size').value = minPool ? minPool : '1';
   document.getElementById('max_pool_size').value = maxPool ? maxPool : '1';
 
-  // Find the prefix badge
-  var prefixEl = card.querySelector('.badge-user');
-  document.getElementById('tool_prefix').value = prefixEl ? prefixEl.textContent : '';
+  // Read tool prefix from a dedicated attribute (badges may contain other text)
+  document.getElementById('tool_prefix').value = getAttr('data-tool-prefix');
 
   // Find enabled badge
   var enabledBadge = card.querySelector('.badge-enabled');

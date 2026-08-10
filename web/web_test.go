@@ -1154,7 +1154,7 @@ func TestAdminBackends_ListsHTTPBackend(t *testing.T) {
 	seedAdmin(t, st)
 	st.CreateBackend(&store.Backend{
 		ID: "newrelic", Transport: "streamable_http", URL: "https://mcp.newrelic.com/mcp/",
-		PoolSize: 1, Env: "{}", Enabled: true,
+		PoolSize: 1, ToolPrefix: "nr", Env: "{}", Enabled: true,
 	})
 	mux := http.NewServeMux()
 	h.Register(mux)
@@ -1179,6 +1179,24 @@ func TestAdminBackends_ListsHTTPBackend(t *testing.T) {
 	}
 	if !strings.Contains(body, `data-transport="streamable_http"`) {
 		t.Error("expected data-transport attribute for edit populate")
+	}
+	if !strings.Contains(body, `data-endpoint=`) {
+		t.Error("expected data-endpoint attribute for edit populate (not #ZgotmplZ)")
+	}
+	if strings.Contains(body, "#ZgotmplZ") {
+		t.Error("URL rendered as #ZgotmplZ (html/template url-context issue)")
+	}
+	if !strings.Contains(body, `data-tool-prefix=`) {
+		t.Error("expected data-tool-prefix attribute to hold the saved tool prefix")
+	}
+	if strings.Contains(body, `data-tool-prefix="remote"`) || strings.Contains(body, `data-tool-prefix='&#34;remote&#34;'`) {
+		t.Error("tool prefix must not be populated from the remote badge")
+	}
+	if !strings.Contains(body, `data-tool-prefix='&#34;nr&#34;'`) {
+		t.Error("expected data-tool-prefix to contain the saved 'nr' prefix")
+	}
+	if !strings.Contains(body, `class="badge badge-user">nr</span>`) {
+		t.Error("expected tool prefix badge to show nr")
 	}
 }
 
