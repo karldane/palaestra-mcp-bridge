@@ -8,21 +8,27 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"github.com/mcp-bridge/mcp-bridge/muxer"
+	"github.com/mcp-bridge/mcp-bridge/poolmgr"
 	"github.com/mcp-bridge/mcp-bridge/shared"
 	"github.com/mcp-bridge/mcp-bridge/store"
 )
 
 // PrecacheConfig holds configuration for precaching
 type PrecacheConfig struct {
-	UserEmail string       // CLI mode only (--precache-tooling flag)
-	UserID    string       // UI mode: logged-in user's ID; takes precedence over fallback chain
+	UserEmail string // CLI mode only (--precache-tooling flag)
+	UserID    string // UI mode: logged-in user's ID; takes precedence over fallback chain
 	Store     *store.Store
 }
 
 // fetchToolsForPrecacheFn is a package-level variable so tests can replace it.
 var fetchToolsForPrecacheFn = fetchToolsForPrecacheImpl
+
+// fetchToolsForPrecacheHTTPFn fetches tools from a streamable_http backend over
+// HTTP. Package-level so tests can replace it.
+var fetchToolsForPrecacheHTTPFn = fetchToolsForPrecacheHTTPImpl
 
 // RunPrecacheForBackend precaches tools for a single backend.
 // If cfg.UserID is set, that user's tokens are used (UI-triggered path).
@@ -73,7 +79,12 @@ func RunPrecacheForBackend(ctx context.Context, cfg PrecacheConfig, backendID st
 	}
 
 	var tools []map[string]interface{}
-	tools, err = fetchToolsForPrecacheFn(ctx, backend.Command, env)
+	if backend.Transport == "streamable_http" {
+		headers := envToHeaders(env)
+		tools, err = fetchToolsForPrecacheHTTPFn(ctx, backend.URL, headers)
+	} else {
+		tools, err = fetchToolsForPrecacheFn(ctx, backend.Command, env)
+	}
 	if err == nil && len(tools) == 0 {
 		err = fmt.Errorf("no tools returned")
 	}
@@ -87,7 +98,13 @@ func RunPrecacheForBackend(ctx context.Context, cfg PrecacheConfig, backendID st
 			if tokenErr == nil {
 				adminEnv, envErr := buildEnvForPrecache(backend, adminTokens, admin)
 				if envErr == nil {
-					adminTools, spawnErr := fetchToolsForPrecacheFn(ctx, backend.Command, adminEnv)
+					var adminTools []map[string]interface{}
+					var spawnErr error
+					if backend.Transport == "streamable_http" {
+						adminTools, spawnErr = fetchToolsForPrecacheHTTPFn(ctx, backend.URL, envToHeaders(adminEnv))
+					} else {
+						adminTools, spawnErr = fetchToolsForPrecacheFn(ctx, backend.Command, adminEnv)
+					}
 					if spawnErr == nil {
 						tools = adminTools
 						err = nil
@@ -405,6 +422,45 @@ func envToSlice(env map[string]string) []string {
 		result = append(result, k+"="+v)
 	}
 	return result
+}
+
+// envToHeaders converts a per-user env map into HTTP headers for a
+// streamable_http backend, excluding the system vars injected by the muxer.
+func envToHeaders(env map[string]string) map[string]string {
+	headers := make(map[string]string)
+	for k, v := range env {
+		if k == "PATH" || k == "HOME" || k == "USER" {
+			continue
+		}
+		headers[k] = v
+	}
+	return headers
+}
+
+// fetchToolsForPrecacheHTTPImpl fetches tools from a streamable_http backend by
+// performing the MCP initialize + notifications/initialized handshake and a
+// tools/list request over HTTP, returning the tool definitions.
+func fetchToolsForPrecacheHTTPImpl(ctx context.Context, url string, headers map[string]string) ([]map[string]interface{}, error) {
+	raw, err := poolmgr.ScanHTTPBackendTools(url, headers, 30*time.Second)
+	if err != nil {
+		return nil, err
+	}
+
+	var resp poolmgr.JSONRPCResponse
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		return nil, fmt.Errorf("unmarshal tools/list response: %w", err)
+	}
+	if resp.Error != nil {
+		return nil, fmt.Errorf("tools/list error: %s", resp.Error.Message)
+	}
+
+	var result struct {
+		Tools []map[string]interface{} `json:"tools"`
+	}
+	if err := json.Unmarshal(resp.Result, &result); err != nil {
+		return nil, fmt.Errorf("unmarshal tools array: %w", err)
+	}
+	return result.Tools, nil
 }
 
 // DrainOutput drains and discards all output from a reader

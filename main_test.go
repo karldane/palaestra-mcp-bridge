@@ -19,6 +19,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mark3labs/mcp-go/mcp"
+	"github.com/mark3labs/mcp-go/server"
 	"github.com/mcp-bridge/mcp-bridge/auth"
 	"github.com/mcp-bridge/mcp-bridge/config"
 	"github.com/mcp-bridge/mcp-bridge/muxer"
@@ -2030,6 +2032,45 @@ func TestRunPrecacheForBackend_UserIDPath(t *testing.T) {
 	}
 }
 
+func TestRunPrecacheForBackend_HTTPBackend(t *testing.T) {
+	// Use the real HTTP scan path against an in-process Streamable HTTP MCP server.
+	url, ts := newTestMainHTTPMCPServer(t)
+	defer ts.Close()
+
+	st, dir := testPrecacheStore(t)
+	defer os.RemoveAll(dir)
+	defer st.Close()
+
+	b := &store.Backend{
+		ID:        "newrelic",
+		Transport: "streamable_http",
+		URL:       url,
+		PoolSize:  1,
+		Env:       `{}`,
+		Enabled:   true,
+	}
+	if err := st.CreateBackend(b); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := PrecacheConfig{Store: st}
+	n, err := RunPrecacheForBackend(context.Background(), cfg, "newrelic")
+	if err != nil {
+		t.Fatalf("RunPrecacheForBackend HTTP: %v", err)
+	}
+	if n != 1 {
+		t.Errorf("n = %d, want 1", n)
+	}
+
+	caps, err := st.GetBackendCapabilities("newrelic")
+	if err != nil {
+		t.Fatalf("GetBackendCapabilities: %v", err)
+	}
+	if caps.ToolCount != 1 {
+		t.Errorf("ToolCount = %d, want 1", caps.ToolCount)
+	}
+}
+
 func TestRunPrecacheForBackend_UserEmailPath(t *testing.T) {
 	orig := fetchToolsForPrecacheFn
 	fetchToolsForPrecacheFn = func(ctx context.Context, command string, env map[string]string) ([]map[string]interface{}, error) {
@@ -3151,4 +3192,24 @@ func sliceToEnvMap(env []string) map[string]string {
 		}
 	}
 	return m
+}
+
+// newTestMainHTTPMCPServer spins up an in-process Streamable HTTP MCP server
+// exposing a single "echo" tool, returning the endpoint URL and server.
+func newTestMainHTTPMCPServer(t *testing.T) (string, *httptest.Server) {
+	t.Helper()
+	mcpServer := server.NewMCPServer("test-http-mcp", "1.0.0")
+	echoTool := mcp.NewTool("echo",
+		mcp.WithDescription("echoes back the message"),
+		mcp.WithString("message", mcp.Required(), mcp.Description("message to echo")),
+	)
+	mcpServer.AddTool(echoTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return mcp.NewToolResultText(req.GetString("message", "")), nil
+	})
+	streamable := server.NewStreamableHTTPServer(mcpServer,
+		server.WithStateLess(true),
+		server.WithEndpointPath("/mcp"),
+	)
+	ts := httptest.NewServer(streamable)
+	return ts.URL + "/mcp", ts
 }

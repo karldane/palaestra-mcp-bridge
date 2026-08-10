@@ -9,7 +9,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/mark3labs/mcp-go/client/transport"
+	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mcp-bridge/mcp-bridge/enforcer"
+	"github.com/mcp-bridge/mcp-bridge/shared"
 )
 
 // ---------- Backend health probing ----------
@@ -282,18 +285,159 @@ func ScanBackendTools(command string, env []string, timeout time.Duration, stdio
 	}
 }
 
+// ProbeHTTPBackend connects to a remote Streamable HTTP MCP server, attempts
+// the MCP initialize + notifications/initialized handshake, and returns a
+// ProbeResult. Used by the admin "Test" button for streamable_http backends.
+func ProbeHTTPBackend(url string, headers map[string]string, timeout time.Duration) *ProbeResult {
+	start := time.Now()
+
+	t, err := transport.NewStreamableHTTP(url,
+		transport.WithHTTPHeaders(headers),
+		transport.WithHTTPTimeout(timeout),
+	)
+	if err != nil {
+		return &ProbeResult{
+			Status:     "spawn_error",
+			Message:    fmt.Sprintf("Failed to create transport: %v", err),
+			DurationMs: time.Since(start).Nanoseconds() / 1e6,
+		}
+	}
+	t.SetProtocolVersion(protocolVersion)
+	defer t.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	if err := t.Start(ctx); err != nil {
+		return &ProbeResult{
+			Status:     "spawn_error",
+			Message:    fmt.Sprintf("Failed to start transport: %v", err),
+			DurationMs: time.Since(start).Nanoseconds() / 1e6,
+		}
+	}
+
+	req := transport.JSONRPCRequest{
+		JSONRPC: "2.0",
+		ID:      mcp.NewRequestId(fmt.Sprintf("probe-%d", time.Now().UnixNano())),
+		Method:  "initialize",
+		Params: map[string]interface{}{
+			"protocolVersion": "2024-11-05",
+			"capabilities":    map[string]interface{}{},
+			"clientInfo": map[string]string{
+				"name":    "mcp-bridge-probe",
+				"version": "1.0.0",
+			},
+		},
+	}
+
+	resp, err := t.SendRequest(ctx, req)
+	if err != nil {
+		return &ProbeResult{
+			Status:     "handshake_error",
+			Message:    fmt.Sprintf("Initialize failed: %v", err),
+			DurationMs: time.Since(start).Nanoseconds() / 1e6,
+		}
+	}
+	if resp.Error != nil {
+		return &ProbeResult{
+			Status:     "handshake_error",
+			Message:    fmt.Sprintf("Initialize error: %s", resp.Error.Message),
+			DurationMs: time.Since(start).Nanoseconds() / 1e6,
+		}
+	}
+
+	notif := mcp.JSONRPCNotification{
+		JSONRPC: "2.0",
+		Notification: mcp.Notification{
+			Method: "notifications/initialized",
+		},
+	}
+	if err := t.SendNotification(ctx, notif); err != nil {
+		shared.Warnf("ProbeHTTPBackend: SendNotification failed: %v", err)
+	}
+
+	return &ProbeResult{
+		Status:     "ok",
+		Message:    "MCP handshake succeeded",
+		DurationMs: time.Since(start).Nanoseconds() / 1e6,
+	}
+}
+
+// ScanHTTPBackendTools connects to a remote Streamable HTTP MCP server,
+// performs the MCP handshake, calls tools/list, and returns the raw JSON-RPC
+// response. Used by the enforcer scanner for streamable_http backends.
+func ScanHTTPBackendTools(url string, headers map[string]string, timeout time.Duration) ([]byte, error) {
+	t, err := transport.NewStreamableHTTP(url,
+		transport.WithHTTPHeaders(headers),
+		transport.WithHTTPTimeout(timeout),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("create transport: %w", err)
+	}
+	t.SetProtocolVersion(protocolVersion)
+	defer t.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	if err := t.Start(ctx); err != nil {
+		return nil, fmt.Errorf("start transport: %w", err)
+	}
+
+	initReq := transport.JSONRPCRequest{
+		JSONRPC: "2.0",
+		ID:      mcp.NewRequestId(fmt.Sprintf("scan-%d", time.Now().UnixNano())),
+		Method:  "initialize",
+		Params: map[string]interface{}{
+			"protocolVersion": "2024-11-05",
+			"capabilities":    map[string]interface{}{},
+			"clientInfo": map[string]string{
+				"name":    "mcp-bridge-scan",
+				"version": "1.0.0",
+			},
+		},
+	}
+	if _, err := t.SendRequest(ctx, initReq); err != nil {
+		return nil, fmt.Errorf("initialize failed: %w", err)
+	}
+
+	notif := mcp.JSONRPCNotification{
+		JSONRPC: "2.0",
+		Notification: mcp.Notification{
+			Method: "notifications/initialized",
+		},
+	}
+	if err := t.SendNotification(ctx, notif); err != nil {
+		shared.Warnf("ScanHTTPBackendTools: SendNotification failed: %v", err)
+	}
+
+	toolsReq := transport.JSONRPCRequest{
+		JSONRPC: "2.0",
+		ID:      mcp.NewRequestId(fmt.Sprintf("scan-tools-%d", time.Now().UnixNano())),
+		Method:  "tools/list",
+		Params:  map[string]interface{}{},
+	}
+	resp, err := t.SendRequest(ctx, toolsReq)
+	if err != nil {
+		return nil, fmt.Errorf("tools/list failed: %w", err)
+	}
+	if resp.Error != nil {
+		return nil, fmt.Errorf("tools/list error: %s", resp.Error.Message)
+	}
+
+	return json.Marshal(resp)
+}
+
 // ScanModeOutput is the JSON structure returned by --scan-mode
 type ScanModeOutput struct {
-	Name    string       `json:"name"`
-	Version string       `json:"version"`
-	Tools   []ScanTool   `json:"tools"`
-	Error   string       `json:"error,omitempty"`
+	Name    string     `json:"name"`
+	Version string     `json:"version"`
+	Tools   []ScanTool `json:"tools"`
+	Error   string     `json:"error,omitempty"`
 }
 
 // ScanTool represents a tool in scan mode output
 type ScanTool struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
+	Name        string                                 `json:"name"`
+	Description string                                 `json:"description"`
 	Profile     *enforcer.EnforcerProfileFromFramework `json:"profile,omitempty"`
 }
 

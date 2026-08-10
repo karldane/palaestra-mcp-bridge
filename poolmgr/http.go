@@ -80,11 +80,11 @@ func (h *httpProcessStdin) Close() error {
 	return h.transport.Close()
 }
 
-// buildHeadersFromEnv converts the per-user env (which contains user tokens
+// BuildHeadersFromEnv converts the per-user env (which contains user tokens
 // mapped through env_mappings plus static systemwide backend env) into HTTP
 // headers. The system env vars injected by BuildEnvForUser (PATH/HOME/USER)
 // are excluded — they are never meaningful as HTTP headers.
-func buildHeadersFromEnv(env []string) map[string]string {
+func BuildHeadersFromEnv(env []string) map[string]string {
 	headers := make(map[string]string)
 	for _, kv := range env {
 		idx := strings.Index(kv, "=")
@@ -108,7 +108,7 @@ func spawnHTTPProcess(pool *Pool) (*ManagedProcess, error) {
 		return nil, fmt.Errorf("streamable_http backend %s has no URL configured", pool.BackendID)
 	}
 
-	headers := buildHeadersFromEnv(pool.Env)
+	headers := BuildHeadersFromEnv(pool.Env)
 
 	httpTransport, err := transport.NewStreamableHTTP(pool.URL,
 		transport.WithHTTPHeaders(headers),
@@ -117,6 +117,9 @@ func spawnHTTPProcess(pool *Pool) (*ManagedProcess, error) {
 	if err != nil {
 		return nil, fmt.Errorf("create streamable http transport: %w", err)
 	}
+
+	// Advertise the MCP protocol version we speak in the initialize header.
+	httpTransport.SetProtocolVersion(protocolVersion)
 
 	ctx, cancel := context.WithTimeout(context.Background(), handshakeTimeout)
 	defer cancel()

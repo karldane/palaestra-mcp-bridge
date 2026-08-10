@@ -63,7 +63,7 @@ func TestHTTPBackend_PoolRoundTrip(t *testing.T) {
 		"include-tags=discovery",
 	}
 
-	pool := NewPoolWithHTTP("newrelic", url, env, buildHeadersFromEnv(env))
+	pool := NewPoolWithHTTP("newrelic", url, env, BuildHeadersFromEnv(env))
 	defer pool.Shutdown()
 
 	if !pool.WaitForWarm(10 * time.Second) {
@@ -149,7 +149,7 @@ func TestHTTPBackend_HeaderInjection(t *testing.T) {
 		"include-tags=discovery",
 	}
 
-	pool := NewPoolWithHTTP("newrelic", url, env, buildHeadersFromEnv(env))
+	pool := NewPoolWithHTTP("newrelic", url, env, BuildHeadersFromEnv(env))
 	defer pool.Shutdown()
 
 	if !pool.WaitForWarm(10 * time.Second) {
@@ -243,7 +243,7 @@ func TestBuildHeadersFromEnv_ExcludesSystemVars(t *testing.T) {
 		"api-key=KEY1",
 		"SOME_OTHER=value",
 	}
-	headers := buildHeadersFromEnv(env)
+	headers := BuildHeadersFromEnv(env)
 	if len(headers) != 2 {
 		t.Fatalf("expected 2 headers, got %d: %v", len(headers), headers)
 	}
@@ -310,4 +310,73 @@ func TestHTTPBackend_InitNotificationSent(t *testing.T) {
 		t.Errorf("expected 1 warm HTTP process, got %d", pool.GetWarmCount())
 	}
 	_ = strings.TrimSpace
+}
+
+func TestProbeHTTPBackend_Success(t *testing.T) {
+	url, ts, _ := newTestHTTPMCPServer(t)
+	defer ts.Close()
+
+	headers := map[string]string{"api-key": "NR_TEST"}
+	result := ProbeHTTPBackend(url, headers, 5*time.Second)
+	if result.Status != "ok" {
+		t.Fatalf("expected ok, got status=%s message=%s", result.Status, result.Message)
+	}
+	if result.DurationMs < 0 {
+		t.Errorf("expected non-negative duration, got %d", result.DurationMs)
+	}
+}
+
+func TestProbeHTTPBackend_Unreachable(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	url := ts.URL + "/mcp"
+	ts.Close()
+
+	result := ProbeHTTPBackend(url, nil, 2*time.Second)
+	if result.Status == "ok" {
+		t.Fatalf("expected non-ok status for unreachable server, got %s", result.Status)
+	}
+	if result.Message == "" {
+		t.Error("expected a failure message")
+	}
+}
+
+func TestScanHTTPBackendTools(t *testing.T) {
+	url, ts, _ := newTestHTTPMCPServer(t)
+	defer ts.Close()
+
+	raw, err := ScanHTTPBackendTools(url, nil, 5*time.Second)
+	if err != nil {
+		t.Fatalf("ScanHTTPBackendTools failed: %v", err)
+	}
+
+	var resp JSONRPCResponse
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		t.Fatalf("unmarshal scan response: %v", err)
+	}
+	var result struct {
+		Tools []struct {
+			Name string `json:"name"`
+		} `json:"tools"`
+	}
+	if err := json.Unmarshal(resp.Result, &result); err != nil {
+		t.Fatalf("unmarshal tools: %v", err)
+	}
+	if len(result.Tools) != 1 || result.Tools[0].Name != "echo" {
+		t.Errorf("expected [echo] tool, got %+v", result.Tools)
+	}
+}
+
+func TestScanHTTPBackendTools_Errors(t *testing.T) {
+	// Invalid URL -> transport creation error.
+	if _, err := ScanHTTPBackendTools("://bad-url", nil, time.Second); err == nil {
+		t.Error("expected error for invalid URL")
+	}
+
+	// Unreachable server -> initialize error.
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	url := ts.URL + "/mcp"
+	ts.Close()
+	if _, err := ScanHTTPBackendTools(url, nil, time.Second); err == nil {
+		t.Error("expected error for unreachable server")
+	}
 }

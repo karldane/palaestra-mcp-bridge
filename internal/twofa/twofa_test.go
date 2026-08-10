@@ -142,7 +142,7 @@ func TestTotpVerifyAcceptsCodeTwoStepsOld(t *testing.T) {
 	m := NewTotpMethod()
 	res, _ := m.Setup("user@example.com")
 
-	old, err := totp.GenerateCode(res.Secret, time.Now().Add(-2*TOTPPeriod*time.Second).Add(-5*time.Second))
+	old, err := totp.GenerateCode(res.Secret, time.Now().Add(-2*TOTPPeriod*time.Second))
 	if err != nil {
 		t.Fatalf("generate two-steps-old code: %v", err)
 	}

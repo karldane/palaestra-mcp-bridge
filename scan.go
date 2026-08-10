@@ -44,7 +44,27 @@ func scanSelfReportingBackends(st *store.Store, logf, warnf LogFn) {
 		go func(b *store.Backend) {
 			defer wg.Done()
 
-			logf("scanSelfReporting: scanning backend %s (command=%q)", b.ID, b.Command)
+			logf("scanSelfReporting: scanning backend %s (transport=%s, command=%q)", b.ID, b.Transport, b.Command)
+
+			if b.Transport == "streamable_http" {
+				// Remote HTTP backend: scan over the transport (no --scan flag),
+				// reusing the same profile extraction as the stdio fallback.
+				env := buildEnvForScan(b)
+				scanner := enforcer.NewToolProfileScanner(func(command string, env []string, timeout time.Duration) ([]byte, error) {
+					return poolmgr.ScanHTTPBackendTools(b.URL, poolmgr.BuildHeadersFromEnv(env), timeout)
+				})
+				profiles, err := scanner.ScanBackend(b.ID, b.Command, env)
+				if err != nil {
+					warnf("scanSelfReporting: backend %s HTTP scan failed: %v", b.ID, err)
+					return
+				}
+				if len(profiles) == 0 {
+					logf("scanSelfReporting: backend %s returned no self-reported profiles", b.ID)
+					return
+				}
+				storeProfiles(st, b, profiles, &mu, &scanned, logf, warnf)
+				return
+			}
 
 			// Try scan-mode first (faster, no env vars needed)
 			env := buildEnvForScan(b)

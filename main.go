@@ -442,7 +442,21 @@ func main() {
 		}
 
 		// Debug: log backend being probed (don't log env var values)
-		shared.Debugf("ProbeBackend: backend=%s, command=%q, env_count=%d", backendID, b.Command, len(env))
+		shared.Debugf("ProbeBackend: backend=%s, command=%q, transport=%s, env_count=%d", backendID, b.Command, b.Transport, len(env))
+
+		if b.Transport == "streamable_http" {
+			headers := make(map[string]string)
+			for _, kv := range env {
+				if idx := strings.Index(kv, "="); idx > 0 {
+					key := kv[:idx]
+					if key != "PATH" && key != "HOME" && key != "USER" {
+						headers[key] = kv[idx+1:]
+					}
+				}
+			}
+			result := poolmgr.ProbeHTTPBackend(b.URL, headers, 30*time.Second)
+			return json.Marshal(result)
+		}
 
 		result := poolmgr.ProbeBackend(b.Command, env, 30*time.Second, b.StdioFraming)
 		return json.Marshal(result)
@@ -643,7 +657,21 @@ func StartBackendRetryLoop(ctx context.Context, st *store.Store) {
 				// Quick test spawn — only mark available on success.
 				// Don't mark unavailable on failure because this probe lacks user
 				// tokens; real requests handle marking unavailable when they fail.
-				result := poolmgr.ProbeBackend(backend.Command, env, 30*time.Second, backend.StdioFraming)
+				var result *poolmgr.ProbeResult
+				if backend.Transport == "streamable_http" {
+					headers := make(map[string]string)
+					for _, kv := range env {
+						if idx := strings.Index(kv, "="); idx > 0 {
+							key := kv[:idx]
+							if key != "PATH" && key != "HOME" && key != "USER" {
+								headers[key] = kv[idx+1:]
+							}
+						}
+					}
+					result = poolmgr.ProbeHTTPBackend(backend.URL, headers, 30*time.Second)
+				} else {
+					result = poolmgr.ProbeBackend(backend.Command, env, 30*time.Second, backend.StdioFraming)
+				}
 				if result.Status == "ok" {
 					shared.Infof("Backend retry: %s reconnected successfully", backendID)
 					st.SetBackendAvailable(backendID)
