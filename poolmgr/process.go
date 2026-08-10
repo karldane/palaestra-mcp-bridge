@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mark3labs/mcp-go/client/transport"
 	"github.com/mcp-bridge/mcp-bridge/internal/secret"
 	"github.com/mcp-bridge/mcp-bridge/shared"
 	"github.com/shirou/gopsutil/v3/process"
@@ -31,6 +32,8 @@ type ManagedProcess struct {
 	BackendID      string
 	StderrBuf      strings.Builder // Captured stderr for error diagnosis
 	secretInjector secret.SecretInjector
+	transport      transport.Interface // non-nil for streamable_http backends
+	closed         chan struct{}       // closed when the HTTP transport is closed
 }
 
 type PendingRequest struct {
@@ -40,13 +43,47 @@ type PendingRequest struct {
 }
 
 func (m *ManagedProcess) Kill() {
+	if m.transport != nil {
+		m.closeHTTP()
+		return
+	}
 	if m.Cmd.Process != nil {
 		m.Cmd.Process.Kill()
 	}
 }
 
+// closeHTTP closes the underlying HTTP transport (idempotent) and marks the
+// synthetic process as no longer alive.
+func (m *ManagedProcess) closeHTTP() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.transport != nil {
+		m.transport.Close()
+		if m.closed != nil {
+			select {
+			case <-m.closed:
+			default:
+				close(m.closed)
+			}
+		}
+	}
+}
+
 // IsAlive checks if the process is still running
 func (m *ManagedProcess) IsAlive() bool {
+	if m.transport != nil {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.closed != nil {
+			select {
+			case <-m.closed:
+				return false
+			default:
+				return true
+			}
+		}
+		return true
+	}
 	if m.Cmd.Process == nil {
 		return false
 	}
@@ -66,6 +103,9 @@ func (m *ManagedProcess) CleanupSecrets() error {
 
 // GetMemoryUsage returns the memory usage in bytes for this process
 func (m *ManagedProcess) GetMemoryUsage() (uint64, error) {
+	if m.transport != nil {
+		return 0, nil
+	}
 	if m.Cmd.Process == nil {
 		return 0, fmt.Errorf("process not started")
 	}

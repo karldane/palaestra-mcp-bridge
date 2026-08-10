@@ -88,6 +88,8 @@ func (c *InternalConfig) IsInternalAuth() bool {
 
 type BackendConfig struct {
 	Command           string            `yaml:"command"`
+	Transport         string            `yaml:"transport"` // "" | "stdio" (default) | "streamable_http"
+	URL               string            `yaml:"url"`       // endpoint URL for streamable_http backends
 	PoolSize          int               `yaml:"poolSize"`
 	MinPoolSize       int               `yaml:"minPoolSize"`
 	MaxPoolSize       int               `yaml:"maxPoolSize"`

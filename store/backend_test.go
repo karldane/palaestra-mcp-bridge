@@ -398,3 +398,72 @@ func TestBackendEnvEncryption_CreateThenGet(t *testing.T) {
 		t.Error("EncryptedEnv should be non-empty")
 	}
 }
+
+func TestBackend_TransportAndURLRoundTrip(t *testing.T) {
+	s, dir, _ := testStoreWithCrypto(t)
+	defer os.RemoveAll(dir)
+	defer s.Close()
+
+	b := &Backend{
+		ID:        "newrelic",
+		Command:   "",
+		Transport: "streamable_http",
+		URL:       "https://mcp.newrelic.com/mcp/",
+		Enabled:   true,
+	}
+	if err := s.CreateBackend(b); err != nil {
+		t.Fatalf("CreateBackend failed: %v", err)
+	}
+
+	got, err := s.GetBackend("newrelic")
+	if err != nil {
+		t.Fatalf("GetBackend failed: %v", err)
+	}
+	if got.Transport != "streamable_http" {
+		t.Errorf("Transport mismatch: got %q", got.Transport)
+	}
+	if got.URL != "https://mcp.newrelic.com/mcp/" {
+		t.Errorf("URL mismatch: got %q", got.URL)
+	}
+
+	// stdio backend defaults
+	b2 := &Backend{ID: "filesystem", Command: "npx -y server"}
+	if err := s.CreateBackend(b2); err != nil {
+		t.Fatalf("CreateBackend failed: %v", err)
+	}
+	got2, err := s.GetBackend("filesystem")
+	if err != nil {
+		t.Fatalf("GetBackend failed: %v", err)
+	}
+	if got2.Transport != "stdio" {
+		t.Errorf("expected default transport 'stdio', got %q", got2.Transport)
+	}
+	if got2.URL != "" {
+		t.Errorf("expected empty URL, got %q", got2.URL)
+	}
+
+	// Update transport/url
+	got.Transport = "stdio"
+	got.URL = ""
+	if err := s.UpdateBackend(got); err != nil {
+		t.Fatalf("UpdateBackend failed: %v", err)
+	}
+	updated, err := s.GetBackend("newrelic")
+	if err != nil {
+		t.Fatalf("GetBackend after update failed: %v", err)
+	}
+	if updated.Transport != "stdio" || updated.URL != "" {
+		t.Errorf("Update did not persist: %+v", updated)
+	}
+
+	// List round-trips
+	all, err := s.ListBackends()
+	if err != nil {
+		t.Fatalf("ListBackends failed: %v", err)
+	}
+	for _, be := range all {
+		if be.ID == "newrelic" && (be.Transport != "stdio" || be.URL != "") {
+			t.Errorf("ListBackends transport/url mismatch: %+v", be)
+		}
+	}
+}

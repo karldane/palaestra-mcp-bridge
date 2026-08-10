@@ -60,3 +60,21 @@ backends:
   #   toolPrefix: "fetch"
   #   env: {}
   #   secrets: []
+
+  # Example: hosted (Streamable HTTP) backend — no command, connects over HTTPS.
+  # Requires a user API key for each user; see note on secrets below.
+  # newrelic:
+  #   transport: "streamable_http"      # "" | "stdio" (default) | "streamable_http"
+  #   url: "https://mcp.newrelic.com/mcp/"
+  #   poolSize: 1
+  #   toolPrefix: "nr"
+  #   env:                              # static HTTP headers sent on every request
+  #     include-tags: "discovery,alerting"
+  #   secrets:
+  #     # maps the user token key (NEWRELIC) to the HTTP header name (api-key)
+  #     - name: NEWRELIC
+  #       envKey: api-key
+  #       context: user
+  #
+  # The user enters their New Relic User API key (NRAK-...) as the NEWRELIC token
+  # on /web/tokens. It is sent as the `api-key` HTTP header.

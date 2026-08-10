@@ -93,6 +93,8 @@ func seedBackendsFromConfig(st *store.Store, cfg *config.InternalConfig) {
 		b := &store.Backend{
 			ID:                id,
 			Command:           bc.Command,
+			Transport:         bc.Transport,
+			URL:               bc.URL,
 			PoolSize:          bc.PoolSize,
 			MinPoolSize:       bc.MinPoolSize,
 			MaxPoolSize:       bc.MaxPoolSize,
@@ -108,6 +110,9 @@ func seedBackendsFromConfig(st *store.Store, cfg *config.InternalConfig) {
 		}
 		if b.MinPoolSize == 0 {
 			b.MinPoolSize = 1
+		}
+		if b.Transport == "" {
+			b.Transport = "stdio"
 		}
 		if b.StdioFraming == "" && b.Command != "mcp-bridge-builtin" {
 			b.StdioFraming = "newline"

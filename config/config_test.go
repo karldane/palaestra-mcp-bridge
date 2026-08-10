@@ -316,6 +316,66 @@ backends:
 	}
 }
 
+func TestLoad_BackendTransportAndURL(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+
+	data := []byte(`
+backends:
+  newrelic:
+    transport: streamable_http
+    url: "https://mcp.newrelic.com/mcp/"
+    poolSize: 1
+    toolPrefix: nr
+    env:
+      include-tags: "discovery,alerting"
+    secrets:
+      - name: NEWRELIC
+        envKey: api-key
+        context: user
+  filesystem:
+    command: "npx -y @modelcontextprotocol/server-filesystem /tmp"
+    poolSize: 1
+`)
+
+	if err := os.WriteFile(path, data, 0644); err != nil {
+		t.Fatalf("failed to write config file: %v", err)
+	}
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("failed to load config: %v", err)
+	}
+
+	nr, ok := cfg.Backends["newrelic"]
+	if !ok {
+		t.Fatalf("expected newrelic backend, not found")
+	}
+	if nr.Transport != "streamable_http" {
+		t.Errorf("expected transport streamable_http, got %q", nr.Transport)
+	}
+	if nr.URL != "https://mcp.newrelic.com/mcp/" {
+		t.Errorf("expected url https://mcp.newrelic.com/mcp/, got %q", nr.URL)
+	}
+	if v, ok := nr.Env["include-tags"]; !ok || v != "discovery,alerting" {
+		t.Errorf("expected include-tags header env, got %v", nr.Env)
+	}
+	if len(nr.Secrets) != 1 || nr.Secrets[0].Name != "NEWRELIC" || nr.Secrets[0].EnvKey != "api-key" {
+		t.Errorf("expected NEWRELIC secret mapping to api-key header, got %+v", nr.Secrets)
+	}
+
+	fs, ok := cfg.Backends["filesystem"]
+	if !ok {
+		t.Fatalf("expected filesystem backend, not found")
+	}
+	if fs.Transport != "" {
+		t.Errorf("expected empty transport for stdio backend, got %q", fs.Transport)
+	}
+	if fs.URL != "" {
+		t.Errorf("expected empty url for stdio backend, got %q", fs.URL)
+	}
+}
+
 func TestLoad_DefaultValues(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "config.yaml")

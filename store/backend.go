@@ -13,6 +13,8 @@ import (
 type Backend struct {
 	ID                  string
 	Command             string
+	Transport           string // "" | "stdio" (default) | "streamable_http"
+	URL                 string // endpoint URL for streamable_http backends
 	PoolSize            int
 	ToolPrefix          string
 	Env                 string // JSON object - systemwide env vars (higher priority than user tokens)
@@ -132,13 +134,16 @@ func (s *Store) CreateBackend(b *Backend) error {
 	if b.StdioFraming == "" {
 		b.StdioFraming = "newline"
 	}
+	if b.Transport == "" {
+		b.Transport = "stdio"
+	}
 	if err := s.encryptBackendEnv(b); err != nil {
 		return err
 	}
 	_, err := s.db.Exec(
-		`INSERT INTO backends (id, command, pool_size, min_pool_size, max_pool_size, tool_prefix, env, encrypted_env, env_mappings, tool_hints, backend_instructions, enabled, is_system, self_reporting, no_keys_required, skip_justification, stdio_framing)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		b.ID, b.Command, b.PoolSize, b.MinPoolSize, b.MaxPoolSize, b.ToolPrefix, b.Env, b.EncryptedEnv, b.EnvMappings, b.ToolHints, b.BackendInstructions, enabled, isSystem, selfReporting, noKeysRequired, skipJustification, b.StdioFraming,
+		`INSERT INTO backends (id, command, transport, url, pool_size, min_pool_size, max_pool_size, tool_prefix, env, encrypted_env, env_mappings, tool_hints, backend_instructions, enabled, is_system, self_reporting, no_keys_required, skip_justification, stdio_framing)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		b.ID, b.Command, b.Transport, b.URL, b.PoolSize, b.MinPoolSize, b.MaxPoolSize, b.ToolPrefix, b.Env, b.EncryptedEnv, b.EnvMappings, b.ToolHints, b.BackendInstructions, enabled, isSystem, selfReporting, noKeysRequired, skipJustification, b.StdioFraming,
 	)
 	return err
 }
@@ -149,8 +154,8 @@ func (s *Store) GetBackend(id string) (*Backend, error) {
 	var enabled, isSystem, selfReporting, noKeysRequired, skipJustification int
 	var precacheErrorAt sql.NullTime
 	err := s.db.QueryRow(
-		`SELECT id, command, pool_size, min_pool_size, max_pool_size, tool_prefix, env, COALESCE(encrypted_env, ''), env_mappings, tool_hints, backend_instructions, enabled, is_system, self_reporting, no_keys_required, skip_justification, stdio_framing, COALESCE(precache_error, ''), precache_error_at FROM backends WHERE id = ?`, id,
-	).Scan(&b.ID, &b.Command, &b.PoolSize, &b.MinPoolSize, &b.MaxPoolSize, &b.ToolPrefix, &b.Env, &b.EncryptedEnv, &b.EnvMappings, &b.ToolHints, &b.BackendInstructions, &enabled, &isSystem, &selfReporting, &noKeysRequired, &skipJustification, &b.StdioFraming, &b.PrecacheError, &precacheErrorAt)
+		`SELECT id, command, transport, url, pool_size, min_pool_size, max_pool_size, tool_prefix, env, COALESCE(encrypted_env, ''), env_mappings, tool_hints, backend_instructions, enabled, is_system, self_reporting, no_keys_required, skip_justification, stdio_framing, COALESCE(precache_error, ''), precache_error_at FROM backends WHERE id = ?`, id,
+	).Scan(&b.ID, &b.Command, &b.Transport, &b.URL, &b.PoolSize, &b.MinPoolSize, &b.MaxPoolSize, &b.ToolPrefix, &b.Env, &b.EncryptedEnv, &b.EnvMappings, &b.ToolHints, &b.BackendInstructions, &enabled, &isSystem, &selfReporting, &noKeysRequired, &skipJustification, &b.StdioFraming, &b.PrecacheError, &precacheErrorAt)
 	if err != nil {
 		return nil, err
 	}
@@ -159,6 +164,9 @@ func (s *Store) GetBackend(id string) (*Backend, error) {
 	b.SelfReporting = selfReporting != 0
 	b.NoKeysRequired = noKeysRequired != 0
 	b.SkipJustification = skipJustification != 0
+	if b.Transport == "" {
+		b.Transport = "stdio"
+	}
 	if precacheErrorAt.Valid {
 		b.PrecacheErrorAt = &precacheErrorAt.Time
 	}
@@ -169,7 +177,7 @@ func (s *Store) GetBackend(id string) (*Backend, error) {
 // ListBackends returns all backends ordered by ID.
 func (s *Store) ListBackends() ([]*Backend, error) {
 	rows, err := s.db.Query(
-		`SELECT id, command, pool_size, min_pool_size, max_pool_size, tool_prefix, env, COALESCE(encrypted_env, ''), env_mappings, tool_hints, backend_instructions, enabled, is_system, self_reporting, no_keys_required, skip_justification, stdio_framing, COALESCE(precache_error, ''), precache_error_at FROM backends ORDER BY id`,
+		`SELECT id, command, transport, url, pool_size, min_pool_size, max_pool_size, tool_prefix, env, COALESCE(encrypted_env, ''), env_mappings, tool_hints, backend_instructions, enabled, is_system, self_reporting, no_keys_required, skip_justification, stdio_framing, COALESCE(precache_error, ''), precache_error_at FROM backends ORDER BY id`,
 	)
 	if err != nil {
 		return nil, err
@@ -181,7 +189,7 @@ func (s *Store) ListBackends() ([]*Backend, error) {
 		b := &Backend{}
 		var enabled, isSystem, selfReporting, noKeysRequired, skipJustification int
 		var precacheErrorAt sql.NullTime
-		if err := rows.Scan(&b.ID, &b.Command, &b.PoolSize, &b.MinPoolSize, &b.MaxPoolSize, &b.ToolPrefix, &b.Env, &b.EncryptedEnv, &b.EnvMappings, &b.ToolHints, &b.BackendInstructions, &enabled, &isSystem, &selfReporting, &noKeysRequired, &skipJustification, &b.StdioFraming, &b.PrecacheError, &precacheErrorAt); err != nil {
+		if err := rows.Scan(&b.ID, &b.Command, &b.Transport, &b.URL, &b.PoolSize, &b.MinPoolSize, &b.MaxPoolSize, &b.ToolPrefix, &b.Env, &b.EncryptedEnv, &b.EnvMappings, &b.ToolHints, &b.BackendInstructions, &enabled, &isSystem, &selfReporting, &noKeysRequired, &skipJustification, &b.StdioFraming, &b.PrecacheError, &precacheErrorAt); err != nil {
 			return nil, err
 		}
 		b.Enabled = enabled != 0
@@ -189,6 +197,9 @@ func (s *Store) ListBackends() ([]*Backend, error) {
 		b.SelfReporting = selfReporting != 0
 		b.NoKeysRequired = noKeysRequired != 0
 		b.SkipJustification = skipJustification != 0
+		if b.Transport == "" {
+			b.Transport = "stdio"
+		}
 		if precacheErrorAt.Valid {
 			b.PrecacheErrorAt = &precacheErrorAt.Time
 		}
@@ -233,8 +244,8 @@ func (s *Store) UpdateBackend(b *Backend) error {
 		return err
 	}
 	_, err := s.db.Exec(
-		`UPDATE backends SET command=?, pool_size=?, min_pool_size=?, max_pool_size=?, tool_prefix=?, env=?, encrypted_env=?, env_mappings=?, tool_hints=?, backend_instructions=?, enabled=?, is_system=?, self_reporting=?, no_keys_required=?, skip_justification=?, stdio_framing=? WHERE id=?`,
-		b.Command, b.PoolSize, b.MinPoolSize, b.MaxPoolSize, b.ToolPrefix, b.Env, b.EncryptedEnv, b.EnvMappings, b.ToolHints, b.BackendInstructions, enabled, isSystem, selfReporting, noKeysRequired, skipJustification, b.StdioFraming, b.ID,
+		`UPDATE backends SET command=?, transport=?, url=?, pool_size=?, min_pool_size=?, max_pool_size=?, tool_prefix=?, env=?, encrypted_env=?, env_mappings=?, tool_hints=?, backend_instructions=?, enabled=?, is_system=?, self_reporting=?, no_keys_required=?, skip_justification=?, stdio_framing=? WHERE id=?`,
+		b.Command, b.Transport, b.URL, b.PoolSize, b.MinPoolSize, b.MaxPoolSize, b.ToolPrefix, b.Env, b.EncryptedEnv, b.EnvMappings, b.ToolHints, b.BackendInstructions, enabled, isSystem, selfReporting, noKeysRequired, skipJustification, b.StdioFraming, b.ID,
 	)
 	return err
 }

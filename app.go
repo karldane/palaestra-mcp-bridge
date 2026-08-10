@@ -27,8 +27,9 @@ type app struct {
 // template expression fails to resolve).
 func (a *app) getPoolForUser(userID, backendID string) *poolmgr.Pool {
 	// Look up backend from DB first, fall back to config.
-	var command string
+	var command, backendURL string
 	var poolSize, minPoolSize, maxPoolSize int
+	transport := "stdio"
 	stdioFraming := "newline"
 
 	if b, err := a.store.GetBackend(backendID); err == nil {
@@ -46,7 +47,11 @@ func (a *app) getPoolForUser(userID, backendID string) *poolmgr.Pool {
 		if b.StdioFraming != "" {
 			stdioFraming = b.StdioFraming
 		}
-		shared.Debugf("getPoolForUser: backend %s found in DB: command=%q, minPoolSize=%d, maxPoolSize=%d", backendID, command, minPoolSize, maxPoolSize)
+		if b.Transport != "" && b.Transport != "stdio" {
+			transport = b.Transport
+			backendURL = b.URL
+		}
+		shared.Debugf("getPoolForUser: backend %s found in DB: command=%q, transport=%s, minPoolSize=%d, maxPoolSize=%d", backendID, command, transport, minPoolSize, maxPoolSize)
 	} else if bc, ok := a.config.Backends[backendID]; ok {
 		command = bc.Command
 		poolSize = bc.PoolSize
@@ -55,7 +60,11 @@ func (a *app) getPoolForUser(userID, backendID string) *poolmgr.Pool {
 		if bc.StdioFraming != "" {
 			stdioFraming = bc.StdioFraming
 		}
-		shared.Debugf("getPoolForUser: backend %s found in config: command=%q, poolSize=%d", backendID, command, poolSize)
+		if bc.Transport != "" && bc.Transport != "stdio" {
+			transport = bc.Transport
+			backendURL = bc.URL
+		}
+		shared.Debugf("getPoolForUser: backend %s found in config: command=%q, transport=%s, poolSize=%d", backendID, command, transport, poolSize)
 	} else {
 		// Shouldn't happen, but fall back to defaults.
 		command = "echo"
@@ -70,9 +79,9 @@ func (a *app) getPoolForUser(userID, backendID string) *poolmgr.Pool {
 		shared.Debugf("getPoolForUser: failed to build env for user %s, backend %s: %v", userID, backendID, err)
 		return nil
 	}
-	shared.Debugf("getPoolForUser: get-or-create pool for backendID=%s, userID=%s, command=%q, min=%d, max=%d, envCount=%d", backendID, userID, command, minPoolSize, maxPoolSize, len(env))
-	return a.poolManager.GetOrCreateUserPoolWithFraming(
-		backendID, userID, command, minPoolSize, maxPoolSize, env, stdioFraming,
+	shared.Debugf("getPoolForUser: get-or-create pool for backendID=%s, userID=%s, command=%q, transport=%s, min=%d, max=%d, envCount=%d", backendID, userID, command, transport, minPoolSize, maxPoolSize, len(env))
+	return a.poolManager.GetOrCreateUserPoolWithTransport(
+		backendID, userID, command, backendURL, minPoolSize, maxPoolSize, env, transport, stdioFraming, nil,
 	)
 }
 

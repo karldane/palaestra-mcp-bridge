@@ -118,6 +118,7 @@ func (tm *ToolMuxer) HandleToolsCall(userID string, body []byte) ([]byte, *PoolR
 	if !ok {
 		return nil, nil, fmt.Errorf("backend %q not found in store or config", backendID)
 	}
+	transport, backendURL := tm.getBackendTransport(backendID)
 
 	// Build explicit env for this user+backend.
 	env, err := tm.BuildEnvForUser(userID, backendID)
@@ -126,8 +127,8 @@ func (tm *ToolMuxer) HandleToolsCall(userID string, body []byte) ([]byte, *PoolR
 	}
 
 	// Get or create a per-user pool with the user's credentials in the env.
-	pool := tm.poolManager.GetOrCreateUserPoolWithFraming(
-		backendID, userID, command, minPoolSize, maxPoolSize, env, stdioFraming,
+	pool := tm.poolManager.GetOrCreateUserPoolWithTransport(
+		backendID, userID, command, backendURL, minPoolSize, maxPoolSize, env, transport, stdioFraming, nil,
 	)
 
 	router := &PoolRouter{
@@ -470,6 +471,28 @@ func (tm *ToolMuxer) getBackendConfig(backendID string) (command string, poolSiz
 	}
 
 	return "", 0, 0, 0, nil, nil, false, "newline"
+}
+
+// getBackendTransport returns the transport ("stdio" or "streamable_http") and
+// endpoint URL for a backend, preferring the SQLite store over the config map.
+func (tm *ToolMuxer) getBackendTransport(backendID string) (string, string) {
+	if tm.store != nil {
+		if b, err := tm.store.GetBackend(backendID); err == nil {
+			transport := b.Transport
+			if transport == "" {
+				transport = "stdio"
+			}
+			return transport, b.URL
+		}
+	}
+	if bc, found := tm.config.Backends[backendID]; found {
+		transport := bc.Transport
+		if transport == "" {
+			transport = "stdio"
+		}
+		return transport, bc.URL
+	}
+	return "stdio", ""
 }
 
 // listBackendIDs returns all backend IDs, preferring the DB store.

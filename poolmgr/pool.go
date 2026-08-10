@@ -51,6 +51,9 @@ type Pool struct {
 	secretInjector    secret.SecretInjector
 	secretsPath       string
 	StdioFraming      string // stdio transport framing: "" or "newline" (default) or "content_length"
+	Transport         string // backend transport: "" or "stdio" (default) or "streamable_http"
+	URL               string // endpoint URL for streamable_http backends
+	Headers           map[string]string // static HTTP headers for streamable_http backends
 }
 
 func NewPool(backendID string, size int, command string) *Pool {
@@ -82,6 +85,19 @@ func hashEnv(env []string) string {
 }
 
 func NewPoolWithEnv(backendID string, minPoolSize, maxPoolSize int, command string, env []string) *Pool {
+	return newPool(backendID, minPoolSize, maxPoolSize, command, env, "stdio", "", nil)
+}
+
+// NewPoolWithHTTP creates a pool backed by a Streamable HTTP transport to a
+// remote MCP server. Transport/URL/Headers are set before spawn goroutines
+// start so there is no race between configuration and spawning.
+func NewPoolWithHTTP(backendID, url string, env []string, headers map[string]string) *Pool {
+	return newPool(backendID, 1, 1, "", env, "streamable_http", url, headers)
+}
+
+// newPool builds a Pool and spawns its initial processes. Transport fields are
+// configured before the spawn goroutines launch to avoid data races.
+func newPool(backendID string, minPoolSize, maxPoolSize int, command string, env []string, transport, url string, headers map[string]string) *Pool {
 	// If maxPoolSize is 0, set it to minPoolSize (no dynamic scaling)
 	if maxPoolSize == 0 {
 		maxPoolSize = minPoolSize
@@ -109,6 +125,9 @@ func NewPoolWithEnv(backendID string, minPoolSize, maxPoolSize int, command stri
 		CurrentSize:      0,
 		spawnAttempts:    0,
 		maxSpawnAttempts: defaultMaxSpawnAttempts,
+		Transport:        transport,
+		URL:              url,
+		Headers:          headers,
 	}
 
 	// Spawn initial processes up to minPoolSize
@@ -232,6 +251,16 @@ func (pool *Pool) responseDispatcher() {
 	}
 }
 
+// spawnBackendProcess spawns the appropriate backend connection for this pool:
+// a child process for stdio backends, or a synthetic HTTP process for
+// streamable_http backends.
+func (pool *Pool) spawnBackendProcess() (*ManagedProcess, error) {
+	if pool.Transport == "streamable_http" {
+		return spawnHTTPProcess(pool)
+	}
+	return SpawnProcess(pool, pool.Command, pool.Env)
+}
+
 func (pool *Pool) spawnAndHandshake() {
 	defer pool.wg.Done()
 
@@ -264,7 +293,7 @@ func (pool *Pool) spawnAndHandshake() {
 		}
 	}()
 
-	proc, err := SpawnProcess(pool, pool.Command, pool.Env)
+	proc, err := pool.spawnBackendProcess()
 	if err != nil {
 		shared.Errorf("failed to spawn process: %v", err)
 		if !pool.IsClosed() {
@@ -319,7 +348,7 @@ func (pool *Pool) spawnAndHandshake() {
 		proc.mu.Unlock()
 
 		// Check if process exited immediately (likely config error)
-		if proc.Cmd.ProcessState != nil && proc.Cmd.ProcessState.Exited() {
+		if proc.Cmd != nil && proc.Cmd.ProcessState != nil && proc.Cmd.ProcessState.Exited() {
 			if stderrOutput != "" {
 				shared.Errorf("MCP handshake failed for backend %s - process exited immediately with error: %s", pool.BackendID, strings.TrimSpace(stderrOutput))
 			} else {
@@ -549,7 +578,7 @@ func (pool *Pool) WaitForWarmWithMax(timeout time.Duration) (*ManagedProcess, er
 		select {
 		case proc := <-pool.Warm:
 			if !proc.IsAlive() {
-				shared.Warnf("WaitForWarmWithMax: process %d for %s died unexpectedly, discarding", proc.Cmd.Process.Pid, pool.BackendID)
+				shared.Warnf("WaitForWarmWithMax: process for %s died unexpectedly, discarding", pool.BackendID)
 				proc.Kill()
 				continue
 			}
@@ -689,7 +718,7 @@ func (pool *Pool) TryAcquireWarm() *ManagedProcess {
 	select {
 	case proc := <-pool.Warm:
 		if !proc.IsAlive() {
-			shared.Warnf("TryAcquireWarm: process %d for %s died unexpectedly, discarding", proc.Cmd.Process.Pid, pool.BackendID)
+			shared.Warnf("TryAcquireWarm: process for %s died unexpectedly, discarding", pool.BackendID)
 			proc.Kill()
 			return nil
 		}

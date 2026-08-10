@@ -73,6 +73,8 @@ func (s *Store) migrate() error {
 	s.db.Exec(`ALTER TABLE backends ADD COLUMN skip_justification INTEGER NOT NULL DEFAULT 0`)
 	s.db.Exec(`ALTER TABLE backends ADD COLUMN encrypted_env TEXT`)
 	s.db.Exec(`ALTER TABLE backends ADD COLUMN stdio_framing TEXT NOT NULL DEFAULT 'newline'`)
+	s.db.Exec(`ALTER TABLE backends ADD COLUMN transport TEXT NOT NULL DEFAULT 'stdio'`)
+	s.db.Exec(`ALTER TABLE backends ADD COLUMN url TEXT NOT NULL DEFAULT ''`)
 	s.db.Exec(`ALTER TABLE backends ADD COLUMN precache_error TEXT`)
 	s.db.Exec(`ALTER TABLE backends ADD COLUMN precache_error_at DATETIME`)
 	s.db.Exec(`ALTER TABLE enforcer_audit_log ADD COLUMN arguments TEXT NOT NULL DEFAULT ''`)
@@ -322,6 +324,8 @@ const schema = `
 CREATE TABLE IF NOT EXISTS backends (
 	id          TEXT PRIMARY KEY,
 	command     TEXT NOT NULL,
+	transport   TEXT NOT NULL DEFAULT 'stdio',
+	url         TEXT NOT NULL DEFAULT '',
 	pool_size   INTEGER NOT NULL DEFAULT 1,
 	tool_prefix TEXT NOT NULL DEFAULT '',
 	env         TEXT NOT NULL DEFAULT '{}',

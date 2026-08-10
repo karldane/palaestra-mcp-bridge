@@ -138,6 +138,9 @@ backends:
     maxPoolSize: 3
     toolPrefix: "k8s"
 
+  # newrelic can also be configured as a hosted Streamable HTTP backend (no
+  # command). Set transport: "streamable_http", url: "https://mcp.newrelic.com/mcp/",
+  # env: {include-tags: "..."} and secrets: [{name: API_TOKEN, envKey: api-key}].
   newrelic:
     command: "/usr/local/bin/newrelic-mcp"
     poolSize: 1

@@ -88,23 +88,46 @@ func (pm *PoolManager) GetOrCreateUserPool(backendID, userID, command string, mi
 // GetOrCreateUserPoolWithFraming is like GetOrCreateUserPool but also sets
 // the stdio framing on the pool for backends that use Content-Length framing.
 func (pm *PoolManager) GetOrCreateUserPoolWithFraming(backendID, userID, command string, minPoolSize, maxPoolSize int, env []string, stdioFraming string) *Pool {
-	return pm.GetOrCreateUserPoolWithSecrets(backendID, userID, command, minPoolSize, maxPoolSize, env, nil, stdioFraming)
+	return pm.GetOrCreateUserPoolWithTransport(backendID, userID, command, "", minPoolSize, maxPoolSize, env, "stdio", stdioFraming, nil)
 }
 
 // GetOrCreateUserPoolWithSecrets returns an existing pool keyed by "backendID:userID",
 // or creates a new one with the given command, min/max pool sizes, environment, and secrets.
 // If the env or secrets have changed, the existing pool is shut down and recreated.
 func (pm *PoolManager) GetOrCreateUserPoolWithSecrets(backendID, userID, command string, minPoolSize, maxPoolSize int, env []string, secrets map[string]string, stdioFraming ...string) *Pool {
-	key := backendID + ":" + userID
 	framing := "newline"
 	if len(stdioFraming) > 0 && stdioFraming[0] != "" {
 		framing = stdioFraming[0]
+	}
+	return pm.getOrCreateUserPool(backendID, userID, command, "", minPoolSize, maxPoolSize, env, "stdio", framing, nil, secrets)
+}
+
+// GetOrCreateUserPoolWithTransport is like GetOrCreateUserPoolWithSecrets but
+// also sets the backend transport ("" | "stdio" | "streamable_http"), endpoint
+// URL (for streamable_http backends), and static HTTP headers. If the
+// transport/url/env have changed, the existing pool is recreated.
+func (pm *PoolManager) GetOrCreateUserPoolWithTransport(backendID, userID, command, url string, minPoolSize, maxPoolSize int, env []string, transport, stdioFraming string, headers map[string]string) *Pool {
+	return pm.getOrCreateUserPool(backendID, userID, command, url, minPoolSize, maxPoolSize, env, transport, stdioFraming, headers, nil)
+}
+
+func (pm *PoolManager) getOrCreateUserPool(backendID, userID, command, url string, minPoolSize, maxPoolSize int, env []string, transport, framing string, headers map[string]string, secrets map[string]string) *Pool {
+	key := backendID + ":" + userID
+	if transport == "" {
+		transport = "stdio"
+	}
+	if framing == "" {
+		framing = "newline"
+	}
+	// Streamable HTTP backends are a single shared session per user.
+	if transport == "streamable_http" {
+		minPoolSize = 1
+		maxPoolSize = 1
 	}
 
 	pm.mu.RLock()
 	if pool, ok := pm.pools[key]; ok {
 		// Check if env has changed
-		if pool.EnvMatches(env) {
+		if pool.EnvMatches(env) && pool.Transport == transport && pool.URL == url {
 			// For secrets, we need to check if the injector matches (for now, we'll recreate if secrets provided)
 			if secrets == nil || pool.secretInjector != nil {
 				pm.mu.RUnlock()
@@ -129,7 +152,7 @@ func (pm *PoolManager) GetOrCreateUserPoolWithSecrets(backendID, userID, command
 
 	// Double-check after upgrade.
 	if pool, ok := pm.pools[key]; ok {
-		if pool.EnvMatches(env) {
+		if pool.EnvMatches(env) && pool.Transport == transport && pool.URL == url {
 			// Check secrets compatibility
 			if secrets == nil || pool.secretInjector != nil {
 				pool.TouchLastUsed()
@@ -150,13 +173,24 @@ func (pm *PoolManager) GetOrCreateUserPoolWithSecrets(backendID, userID, command
 	}
 
 	var pool *Pool
-	if secrets != nil {
+	if transport == "streamable_http" {
+		pool = NewPoolWithHTTP(key, url, env, headers)
+	} else if secrets != nil {
 		// Create pool with secrets support
 		pool = NewPoolWithSecrets(key, minPoolSize, maxPoolSize, command, env, "/run/secrets/mcp-bridge")
 	} else {
 		pool = NewPoolWithEnv(key, minPoolSize, maxPoolSize, command, env)
 	}
 	pool.StdioFraming = framing
+	if pool.Transport == "" {
+		pool.Transport = transport
+	}
+	if pool.URL == "" {
+		pool.URL = url
+	}
+	if pool.Headers == nil {
+		pool.Headers = headers
+	}
 	pool.SetDedicated(userID)
 	pm.pools[key] = pool
 	pool.TouchLastUsed()
