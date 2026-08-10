@@ -22,12 +22,12 @@ type Backend struct {
 	ToolHints           string // Plain text - usage hints for the README tool (per-backend guidance)
 	BackendInstructions string // Plain text - instructions provided by backend during initialize
 	Enabled             bool
-	IsSystem            bool   // true for mcpbridge - system backend that can't be deleted by non-admins
-	MinPoolSize         int    // Minimum warm processes to maintain
-	MaxPoolSize         int    // Maximum warm processes allowed (0 = unlimited)
-	SelfReporting       bool   // true if the backend supports self-reporting EnforcerProfile via Meta
-	NoKeysRequired      bool   // true if the backend doesn't require user-level tokens (e.g., qdrant-mcp)
-	SkipJustification   bool   // true if tools from this backend do not require a justification field
+	IsSystem            bool       // true for mcpbridge - system backend that can't be deleted by non-admins
+	MinPoolSize         int        // Minimum warm processes to maintain
+	MaxPoolSize         int        // Maximum warm processes allowed (0 = unlimited)
+	SelfReporting       bool       // true if the backend supports self-reporting EnforcerProfile via Meta
+	NoKeysRequired      bool       // true if the backend doesn't require user-level tokens (e.g., qdrant-mcp)
+	SkipJustification   bool       // true if tools from this backend do not require a justification field
 	StdioFraming        string     // stdio transport framing: "newline" (default) or "content_length" (LSP servers)
 	EncryptedEnv        string     // encrypted JSON blob of env vars (empty = plaintext/legacy)
 	PrecacheError       string     // last precache error message (empty = no error)

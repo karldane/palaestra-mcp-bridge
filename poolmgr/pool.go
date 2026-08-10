@@ -50,9 +50,9 @@ type Pool struct {
 	lastFailureReason string // Last failure reason (e.g. stderr from failed process)
 	secretInjector    secret.SecretInjector
 	secretsPath       string
-	StdioFraming      string // stdio transport framing: "" or "newline" (default) or "content_length"
-	Transport         string // backend transport: "" or "stdio" (default) or "streamable_http"
-	URL               string // endpoint URL for streamable_http backends
+	StdioFraming      string            // stdio transport framing: "" or "newline" (default) or "content_length"
+	Transport         string            // backend transport: "" or "stdio" (default) or "streamable_http"
+	URL               string            // endpoint URL for streamable_http backends
 	Headers           map[string]string // static HTTP headers for streamable_http backends
 }
 
