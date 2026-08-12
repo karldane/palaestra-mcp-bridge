@@ -243,13 +243,20 @@ func (pm *PoolManager) ShutdownAll() {
 		}
 	}
 
+	// Snapshot the pools, then shut them down OUTSIDE the manager lock so a
+	// pool whose Shutdown blocks (e.g. a stuck HTTP spawn goroutine) cannot
+	// deadlock the whole pool manager.
 	pm.mu.Lock()
-	defer pm.mu.Unlock()
-
+	var pools []*Pool
 	for _, pool := range pm.pools {
-		pool.Shutdown()
+		pools = append(pools, pool)
 	}
 	pm.pools = make(map[string]*Pool)
+	pm.mu.Unlock()
+
+	for _, pool := range pools {
+		pool.Shutdown()
+	}
 }
 
 // gcLoop periodically scans for idle user pools and shuts them down.
@@ -272,18 +279,26 @@ func (pm *PoolManager) gcLoop() {
 // non-dedicated pools are left alone.
 func (pm *PoolManager) collectIdlePools() {
 	now := time.Now()
-	pm.mu.Lock()
-	defer pm.mu.Unlock()
 
+	// Snapshot idle pools under the lock, then shut them down OUTSIDE it so a
+	// pool whose Shutdown blocks (e.g. a stuck HTTP spawn goroutine) cannot
+	// deadlock the whole pool manager.
+	pm.mu.Lock()
+	var idle []*Pool
 	for key, pool := range pm.pools {
 		if !pool.IsDedicated() {
 			continue
 		}
 		if now.Sub(pool.LastUsed()) > pm.idleTimeout {
 			shared.Infof("idle GC: shutting down pool %s (idle %s)", key, now.Sub(pool.LastUsed()))
-			pool.Shutdown()
+			idle = append(idle, pool)
 			delete(pm.pools, key)
 		}
+	}
+	pm.mu.Unlock()
+
+	for _, pool := range idle {
+		pool.Shutdown()
 	}
 }
 

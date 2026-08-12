@@ -20,6 +20,11 @@ const (
 	DefaultWarmWaitTimeout  = 30 * time.Second // Default timeout for waiting for warm process when none available
 )
 
+// shutdownWait bounds how long Pool.Shutdown waits for spawn goroutines to
+// finish before giving up (so a stuck spawn cannot deadlock shutdown). It is a
+// variable so tests can shrink it.
+var shutdownWait = 10 * time.Second
+
 type Pool struct {
 	Warm              chan *ManagedProcess
 	mu                sync.Mutex
@@ -256,7 +261,7 @@ func (pool *Pool) responseDispatcher() {
 // streamable_http backends.
 func (pool *Pool) spawnBackendProcess() (*ManagedProcess, error) {
 	if pool.Transport == "streamable_http" {
-		return spawnHTTPProcess(pool)
+		return callSpawnHTTPProcess(pool)
 	}
 	return SpawnProcess(pool, pool.Command, pool.Env)
 }
@@ -337,6 +342,11 @@ func (pool *Pool) spawnAndHandshake() {
 	if pool.performMCPHandshake(proc) {
 		// Small delay to allow server to fully initialize after handshake
 		time.Sleep(100 * time.Millisecond)
+		if pool.IsClosed() {
+			// Pool shut down while we were handshaking; discard the process.
+			proc.Kill()
+			return
+		}
 		pool.mu.Lock()
 		pool.CurrentSize++
 		pool.mu.Unlock()
@@ -781,7 +791,33 @@ func (pool *Pool) Shutdown() {
 	}
 	pool.closed = true
 	pool.mu.Unlock()
-	pool.wg.Wait()
+
+	// Close any warm HTTP transports so in-flight spawn goroutines can
+	// unblock (their transport.Close cancels pending SendRequest calls).
+	for {
+		select {
+		case proc := <-pool.Warm:
+			proc.Kill()
+		default:
+			goto drained
+		}
+	}
+drained:
+
+	// Wait for spawn goroutines to finish, but bound the wait. A spawn can be
+	// stuck in a non-cancellable call (e.g. an HTTP handshake that ignores
+	// transport Close); never deadlock shutdown on it.
+	done := make(chan struct{})
+	go func() {
+		pool.wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(shutdownWait):
+		shared.Warnf("Pool %s: shutdown timed out waiting for spawn goroutines", pool.BackendID)
+	}
+
 	close(pool.Warm)
 	pool.broadcastMu.Lock()
 	close(pool.broadcastCh)

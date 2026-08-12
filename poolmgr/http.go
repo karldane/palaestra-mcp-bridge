@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/mark3labs/mcp-go/client/transport"
@@ -98,6 +99,26 @@ func BuildHeadersFromEnv(env []string) map[string]string {
 		headers[key] = kv[idx+1:]
 	}
 	return headers
+}
+
+// spawnHTTPProcessFn is an indirection over spawnHTTPProcess so tests can
+// inject stuck/failing spawns to exercise pool shutdown and GC paths. It is an
+// atomic pointer so tests can swap it in/out without racing in-flight spawns.
+var spawnHTTPProcessFn atomic.Pointer[spawnHTTPProcessFunc]
+
+type spawnHTTPProcessFunc = func(*Pool) (*ManagedProcess, error)
+
+func init() {
+	fn := spawnHTTPProcess
+	spawnHTTPProcessFn.Store(&fn)
+}
+
+func callSpawnHTTPProcess(pool *Pool) (*ManagedProcess, error) {
+	fn := spawnHTTPProcessFn.Load()
+	if fn == nil {
+		return spawnHTTPProcess(pool)
+	}
+	return (*fn)(pool)
 }
 
 // spawnHTTPProcess creates a synthetic ManagedProcess backed by a Streamable
