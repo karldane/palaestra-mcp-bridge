@@ -333,6 +333,24 @@ func TestV2ToolCallUnknownToolError_v2_2(t *testing.T) {
 	}
 }
 
+func TestSelfReportingBackendDoesNotRejectToolMissingFromStaleCache(t *testing.T) {
+	caps := &store.BackendCapabilities{
+		Tools: []map[string]interface{}{
+			{"name": "list_dashboards"},
+		},
+	}
+
+	selfReporting := &store.Backend{ID: "newrelic", SelfReporting: true}
+	if shouldRejectCachedTool(selfReporting.SelfReporting, caps.Tools, "get_dashboard") {
+		t.Fatal("self-reporting backend should allow live dispatch when cached capabilities are stale")
+	}
+
+	nonSelfReporting := &store.Backend{ID: "static"}
+	if !shouldRejectCachedTool(nonSelfReporting.SelfReporting, caps.Tools, "get_dashboard") {
+		t.Fatal("non-self-reporting backend should retain cached unknown-tool rejection")
+	}
+}
+
 func TestV2ToolsListDescriptions_v2_2(t *testing.T) {
 	mockStore, err := store.New(":memory:")
 	if err != nil {

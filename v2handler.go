@@ -600,6 +600,21 @@ func v2namespaceExpand(a *app, w http.ResponseWriter, r *http.Request, userID st
 	shared.Debugf("[v2namespaceExpand] DONE - response written with content+tools")
 }
 
+// shouldRejectCachedTool reports whether a cached capability miss should stop
+// dispatch. Self-reporting backends can change their tools at runtime, so the
+// cache is advisory for them and the live backend remains authoritative.
+func shouldRejectCachedTool(selfReporting bool, tools []map[string]interface{}, toolName string) bool {
+	if selfReporting {
+		return false
+	}
+	for _, tool := range tools {
+		if name, ok := tool["name"].(string); ok && name == toolName {
+			return false
+		}
+	}
+	return true
+}
+
 // v2toolCall handles the tool_call verb for v2
 func v2toolCall(a *app, w http.ResponseWriter, r *http.Request, userID string, params map[string]interface{}, id interface{}) {
 	namespace, ok := params["namespace"].(string)
@@ -657,92 +672,83 @@ func v2toolCall(a *app, w http.ResponseWriter, r *http.Request, userID string, p
 
 	// Validate tool exists in backend capabilities before enforcer check
 	caps, err := a.store.GetBackendCapabilities(namespace)
-	if err == nil && caps != nil && len(caps.Tools) > 0 {
-		toolExists := false
+	if err == nil && caps != nil && len(caps.Tools) > 0 && shouldRejectCachedTool(backend.SelfReporting, caps.Tools, toolName) {
+		availableToolsArray := []map[string]interface{}{}
+		requiredParams := []string{}
+		optionalParams := []string{}
+
 		for _, t := range caps.Tools {
-			if tName, ok := t["name"].(string); ok && tName == toolName {
-				toolExists = true
-				break
-			}
-		}
-		if !toolExists {
-			availableToolsArray := []map[string]interface{}{}
-			requiredParams := []string{}
-			optionalParams := []string{}
+			toolMap := t
 
-			for _, t := range caps.Tools {
-				toolMap := t
-
-				if toolMap["name"] == nil || toolMap["description"] == nil {
-					continue
-				}
-
-				toolNameStr, _ := toolMap["name"].(string)
-				toolDesc, _ := toolMap["description"].(string)
-
-				inputSchema, _ := toolMap["inputSchema"].(map[string]interface{})
-				props, _ := inputSchema["properties"].(map[string]interface{})
-				reqParams, _ := inputSchema["required"].([]interface{})
-
-				requiredParams = []string{}
-				optionalParams = []string{}
-				if reqParams != nil {
-					for _, rp := range reqParams {
-						if rpStr, ok := rp.(string); ok {
-							requiredParams = append(requiredParams, rpStr)
-						}
-					}
-				}
-				if props != nil {
-					for propName := range props {
-						found := false
-						for _, rp := range requiredParams {
-							if rp == propName {
-								found = true
-								break
-							}
-						}
-						if !found {
-							optionalParams = append(optionalParams, propName)
-						}
-					}
-				}
-
-				requiredParamsInterface := make([]interface{}, len(requiredParams))
-				for i, v := range requiredParams {
-					requiredParamsInterface[i] = v
-				}
-				optionalParamsInterface := make([]interface{}, len(optionalParams))
-				for i, v := range optionalParams {
-					optionalParamsInterface[i] = v
-				}
-
-				availableToolsArray = append(availableToolsArray, map[string]interface{}{
-					"name":             toolNameStr,
-					"description":      toolDesc,
-					"required_params": requiredParamsInterface,
-					"optional_params": optionalParamsInterface,
-				})
+			if toolMap["name"] == nil || toolMap["description"] == nil {
+				continue
 			}
 
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusOK)
-			json.NewEncoder(w).Encode(map[string]interface{}{
-				"jsonrpc": "2.0",
-				"id":      id,
-				"error": map[string]interface{}{
-					"code": -32002,
-					"message": fmt.Sprintf("Unknown tool '%s' in namespace '%s'. Call MCP_Bridge_%s_expand to discover available tools. The current tool list is provided in 'data'.", toolName, namespace, namespace),
-					"data": map[string]interface{}{
-						"error":          "unknown_tool",
-						"provided":       toolName,
-						"namespace":      namespace,
-						"available_tools": availableToolsArray,
-					},
-				},
+			toolNameStr, _ := toolMap["name"].(string)
+			toolDesc, _ := toolMap["description"].(string)
+
+			inputSchema, _ := toolMap["inputSchema"].(map[string]interface{})
+			props, _ := inputSchema["properties"].(map[string]interface{})
+			reqParams, _ := inputSchema["required"].([]interface{})
+
+			requiredParams = []string{}
+			optionalParams = []string{}
+			if reqParams != nil {
+				for _, rp := range reqParams {
+					if rpStr, ok := rp.(string); ok {
+						requiredParams = append(requiredParams, rpStr)
+					}
+				}
+			}
+			if props != nil {
+				for propName := range props {
+					found := false
+					for _, rp := range requiredParams {
+						if rp == propName {
+							found = true
+							break
+						}
+					}
+					if !found {
+						optionalParams = append(optionalParams, propName)
+					}
+				}
+			}
+
+			requiredParamsInterface := make([]interface{}, len(requiredParams))
+			for i, v := range requiredParams {
+				requiredParamsInterface[i] = v
+			}
+			optionalParamsInterface := make([]interface{}, len(optionalParams))
+			for i, v := range optionalParams {
+				optionalParamsInterface[i] = v
+			}
+
+			availableToolsArray = append(availableToolsArray, map[string]interface{}{
+				"name":            toolNameStr,
+				"description":     toolDesc,
+				"required_params": requiredParamsInterface,
+				"optional_params": optionalParamsInterface,
 			})
-			return
 		}
+
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"jsonrpc": "2.0",
+			"id":      id,
+			"error": map[string]interface{}{
+				"code":    -32002,
+				"message": fmt.Sprintf("Unknown tool '%s' in namespace '%s'. Call MCP_Bridge_%s_expand to discover available tools. The current tool list is provided in 'data'.", toolName, namespace, namespace),
+				"data": map[string]interface{}{
+					"error":           "unknown_tool",
+					"provided":        toolName,
+					"namespace":       namespace,
+					"available_tools": availableToolsArray,
+				},
+			},
+		})
+		return
 	}
 
 	// Check justification - only reject if explicitly empty AND backend requires it
