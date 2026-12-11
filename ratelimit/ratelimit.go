@@ -192,13 +192,13 @@ type BucketConfig struct {
 }
 
 type UserBucketConfig struct {
-	UserID          string
-	BackendID       string
-	RiskCapacity    int
-	RiskRefill      int
-	ResCapacity     int
-	ResRefill       int
-	CostMultiplier  int
+	UserID         string
+	BackendID      string
+	RiskCapacity   int
+	RiskRefill     int
+	ResCapacity    int
+	ResRefill      int
+	CostMultiplier int
 }
 
 func NewBucketManager() *BucketManager {
@@ -457,6 +457,19 @@ func (m *BucketManager) SetConfig(backendID, bucketType string, capacity, refill
 	m.config[key] = &BucketConfig{
 		Capacity:   capacity,
 		RefillRate: refillRate,
+	}
+
+	// Apply configuration changes to buckets that already exist. Without this,
+	// admin changes only affect users whose buckets are created afterward.
+	for _, bucket := range m.buckets {
+		if bucket.BackendID != backendID || bucket.BucketType != bucketType {
+			continue
+		}
+		bucket.Capacity = capacity
+		bucket.RefillRate = refillRate
+		if bucket.CurrentLevel > capacity {
+			bucket.CurrentLevel = capacity
+		}
 	}
 }
 

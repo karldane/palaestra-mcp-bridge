@@ -518,6 +518,19 @@ func TestRateLimitManagerStop(t *testing.T) {
 	cancel()
 }
 
+func TestBucketManagerSetConfigUpdatesExistingBuckets(t *testing.T) {
+	mgr := NewBucketManager()
+	mgr.SetConfig("atlassian", "risk", 100, 20)
+	bucket := mgr.GetOrCreate("user1", "atlassian", "risk")
+	bucket.CurrentLevel = 40
+
+	mgr.SetConfig("atlassian", "risk", 180, 36)
+
+	if bucket.Capacity != 180 || bucket.RefillRate != 36 || bucket.CurrentLevel != 40 {
+		t.Fatalf("existing bucket was not updated: %+v", bucket)
+	}
+}
+
 func TestGetAllBuckets(t *testing.T) {
 	mgr := NewBucketManager()
 	mgr.SetConfig("slack", "risk", 100, 20)
@@ -658,48 +671,48 @@ func TestResetUserBuckets(t *testing.T) {
 
 func TestCalculateCostWithMultiplier_AppliesMultiplier(t *testing.T) {
 	tests := []struct {
-		name            string
-		resourceCost    int
-		riskLevel       string
-		impactScope     string
-		multiplier      int
-		wantRiskCost    int
+		name             string
+		resourceCost     int
+		riskLevel        string
+		impactScope      string
+		multiplier       int
+		wantRiskCost     int
 		wantResourceCost int
 	}{
 		{
-			name:            "read operation with multiplier 1",
-			resourceCost:    5,
-			riskLevel:       "low",
-			impactScope:     "read",
-			multiplier:      1,
-			wantRiskCost:    0,
+			name:             "read operation with multiplier 1",
+			resourceCost:     5,
+			riskLevel:        "low",
+			impactScope:      "read",
+			multiplier:       1,
+			wantRiskCost:     0,
 			wantResourceCost: 5,
 		},
 		{
-			name:            "write low risk with multiplier 2",
-			resourceCost:    5,
-			riskLevel:       "low",
-			impactScope:     "write",
-			multiplier:      2,
-			wantRiskCost:    10, // 5 * 1 (low) * 2 (multiplier)
+			name:             "write low risk with multiplier 2",
+			resourceCost:     5,
+			riskLevel:        "low",
+			impactScope:      "write",
+			multiplier:       2,
+			wantRiskCost:     10, // 5 * 1 (low) * 2 (multiplier)
 			wantResourceCost: 10, // 5 * 2
 		},
 		{
-			name:            "delete high risk with multiplier 3",
-			resourceCost:    5,
-			riskLevel:       "high",
-			impactScope:     "delete",
-			multiplier:      3,
-			wantRiskCost:    60, // 5 * 4 (high) * 3 (multiplier)
+			name:             "delete high risk with multiplier 3",
+			resourceCost:     5,
+			riskLevel:        "high",
+			impactScope:      "delete",
+			multiplier:       3,
+			wantRiskCost:     60, // 5 * 4 (high) * 3 (multiplier)
 			wantResourceCost: 15, // 5 * 3
 		},
 		{
-			name:            "write medium risk with multiplier 1",
-			resourceCost:    10,
-			riskLevel:       "med",
-			impactScope:     "write",
-			multiplier:      1,
-			wantRiskCost:    20, // 10 * 2 (med) * 1
+			name:             "write medium risk with multiplier 1",
+			resourceCost:     10,
+			riskLevel:        "med",
+			impactScope:      "write",
+			multiplier:       1,
+			wantRiskCost:     20, // 10 * 2 (med) * 1
 			wantResourceCost: 10, // 10 * 1
 		},
 	}
@@ -728,13 +741,13 @@ func TestUserBucketConfig_SetGetDelete(t *testing.T) {
 
 	// Set config
 	cfg := UserBucketConfig{
-		UserID:          "user1",
-		BackendID:       "slack",
-		RiskCapacity:    50,
-		RiskRefill:      10,
-		ResCapacity:     100,
-		ResRefill:       20,
-		CostMultiplier:  2,
+		UserID:         "user1",
+		BackendID:      "slack",
+		RiskCapacity:   50,
+		RiskRefill:     10,
+		ResCapacity:    100,
+		ResRefill:      20,
+		CostMultiplier: 2,
 	}
 	mgr.SetUserConfig(cfg)
 

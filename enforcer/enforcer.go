@@ -64,7 +64,6 @@ type EnforcerStore interface {
 	ListUserRateLimitOverrides(userID string) ([]UserRateLimitOverrideRow, error)
 	ListAllRateLimitOverrides() ([]UserRateLimitOverrideRow, error)
 	DeleteUserRateLimitOverride(userID, backendID string) error
-
 }
 
 // EnforcerOverrideRow represents a manual override for a tool's safety profile.
@@ -250,6 +249,11 @@ func NewEnforcer(config EnforcerConfig, store EnforcerStore, userStore UserStore
 	// Set default rate limits for common backends
 	e.SetDefaultRateLimits()
 
+	// Apply persisted admin rate-limit configuration over the built-in defaults.
+	if err := e.LoadRateLimitConfigs(); err != nil {
+		log.Printf("Warning: failed to load rate limit configs: %v", err)
+	}
+
 	// Default the inferred cost multiplier if not set
 	if e.config.InferredCostMultiplier == 0 {
 		e.config.InferredCostMultiplier = 3
@@ -270,7 +274,7 @@ func (e *Enforcer) SetBackendRateLimit(backendID string, riskCapacity, riskRefil
 	e.rateLimit.SetDefaultConfig(backendID, riskCapacity, riskRefill, resourceCapacity, resourceRefill)
 }
 
-func (e *Enforcer) SetDefaultRateLimits() {	// Slack: moderate usage, mostly reads with some writes
+func (e *Enforcer) SetDefaultRateLimits() { // Slack: moderate usage, mostly reads with some writes
 	e.rateLimit.SetDefaultConfig("slack", 100, 20, 200, 40)
 
 	// New Relic: read-heavy, queries and logs
@@ -307,9 +311,50 @@ func (e *Enforcer) SetDefaultRateLimits() {	// Slack: moderate usage, mostly rea
 	e.rateLimit.SetDefaultConfig("mcpbridge", 200, 40, 400, 80)
 }
 
-// SetRateLimitConfig sets the rate limit configuration for a specific backend
-func (e *Enforcer) SetRateLimitConfig(backendID string, riskCapacity, riskRefill, resourceCapacity, resourceRefill int) {
+// SetRateLimitConfig sets and persists the rate limit configuration for a
+// specific backend.
+func (e *Enforcer) SetRateLimitConfig(backendID string, riskCapacity, riskRefill, resourceCapacity, resourceRefill int) error {
 	e.rateLimit.SetDefaultConfig(backendID, riskCapacity, riskRefill, resourceCapacity, resourceRefill)
+	now := time.Now()
+	configs := []RateLimitBucketConfigRow{
+		{ID: generateID(), BackendID: backendID, BucketType: "risk", Capacity: riskCapacity, RefillRate: riskRefill, CreatedAt: now, UpdatedAt: now},
+		{ID: generateID(), BackendID: backendID, BucketType: "resource", Capacity: resourceCapacity, RefillRate: resourceRefill, CreatedAt: now, UpdatedAt: now},
+	}
+	for _, config := range configs {
+		if err := e.store.UpsertRateLimitBucketConfig(config); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// LoadRateLimitConfigs loads persisted backend configurations over the
+// built-in defaults. This keeps admin changes effective after restart.
+func (e *Enforcer) LoadRateLimitConfigs() error {
+	configs, err := e.store.ListRateLimitBucketConfigs()
+	if err != nil {
+		return err
+	}
+	values := make(map[string][4]int)
+	for _, config := range configs {
+		current := values[config.BackendID]
+		if current == [4]int{} {
+			riskCapacity, riskRefill, resourceCapacity, resourceRefill := e.rateLimit.GetDefaultConfig(config.BackendID)
+			current = [4]int{riskCapacity, riskRefill, resourceCapacity, resourceRefill}
+		}
+		if config.BucketType == "risk" {
+			current[0] = config.Capacity
+			current[1] = config.RefillRate
+		} else if config.BucketType == "resource" {
+			current[2] = config.Capacity
+			current[3] = config.RefillRate
+		}
+		values[config.BackendID] = current
+	}
+	for backendID, current := range values {
+		e.rateLimit.SetDefaultConfig(backendID, current[0], current[1], current[2], current[3])
+	}
+	return nil
 }
 
 // GetMinJustificationLength returns the configured minimum justification length.
@@ -766,11 +811,11 @@ func (e *Enforcer) SetUserRateLimitOverride(override UserRateLimitOverrideRow) e
 		return err
 	}
 	e.rateLimit.SetUserConfig(rl.UserBucketConfig{
-		UserID:          override.UserID,
-		BackendID:       override.BackendID,
-		RiskCapacity:    override.RiskCapacity,
-		ResCapacity:     override.ResourceCapacity,
-		CostMultiplier:  override.CostMultiplier,
+		UserID:         override.UserID,
+		BackendID:      override.BackendID,
+		RiskCapacity:   override.RiskCapacity,
+		ResCapacity:    override.ResourceCapacity,
+		CostMultiplier: override.CostMultiplier,
 	})
 	return nil
 }

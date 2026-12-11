@@ -141,7 +141,11 @@ func (h *RateLimitHandler) UpdateRateLimitConfig(w http.ResponseWriter, r *http.
 		resourceRefill = 40
 	}
 
-	h.enforcer.SetRateLimitConfig(backendID, riskCapacity, riskRefill, resourceCapacity, resourceRefill)
+	if err := h.enforcer.SetRateLimitConfig(backendID, riskCapacity, riskRefill, resourceCapacity, resourceRefill); err != nil {
+		log.Printf("web: persist rate limit config: %v", err)
+		http.Redirect(w, r, "/web/admin/ratelimits?error=Failed+to+persist+rate+limit+configuration", http.StatusSeeOther)
+		return
+	}
 
 	http.Redirect(w, r, "/web/admin/ratelimits?success=Rate+limit+config+updated+for+"+backendID, http.StatusSeeOther)
 }
