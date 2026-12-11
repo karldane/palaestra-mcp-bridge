@@ -111,3 +111,38 @@ func TestOverrideCreateHandlerPersistsSubmittedRateLimitCost(t *testing.T) {
 		t.Fatalf("expected persisted resource cost 7, got %+v", overrides)
 	}
 }
+
+func TestOverridesPage_EditPrefillsAndListsBackends(t *testing.T) {
+	h, st, cleanup := testHandlerWithEnforcerSetup(t)
+	defer cleanup()
+	if err := st.CreateBackend(&store.Backend{ID: "atlassian", Enabled: true}); err != nil {
+		t.Fatalf("CreateBackend: %v", err)
+	}
+
+	handler := NewEnforcerHandler(h.Enforcer, h.Templates, h.Store)
+	createReq := httptest.NewRequest(http.MethodPost, "/web/admin/enforcer/profiles/override/create",
+		strings.NewReader("tool_name=atlassian_jira_create_issue&backend_id=atlassian&risk_level=medium&impact_scope=write&resource_cost=2"))
+	createReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	createRR := httptest.NewRecorder()
+	handler.OverrideCreateHandler(createRR, createReq)
+
+	getReq := httptest.NewRequest(http.MethodGet,
+		"/web/admin/enforcer/profiles/overrides?tool_name=atlassian_jira_create_issue&backend_id=atlassian", nil)
+	getRR := httptest.NewRecorder()
+	handler.OverridesPageHandler(getRR, getReq)
+	if getRR.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", getRR.Code)
+	}
+	body := getRR.Body.String()
+	for _, want := range []string{
+		"Edit Override",
+		`<option value="atlassian" selected>atlassian</option>`,
+		`value="2"`,
+		"Save Override",
+		"btn btn-sm btn-secondary",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected override edit page to contain %q", want)
+		}
+	}
+}

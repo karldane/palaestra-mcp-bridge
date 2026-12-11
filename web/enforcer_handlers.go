@@ -825,14 +825,48 @@ func (h *EnforcerHandler) OverridesPageHandler(w http.ResponseWriter, r *http.Re
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	backends, err := h.store.ListBackends()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	prefill := map[string]string{
+		"tool_name":     r.URL.Query().Get("tool_name"),
+		"backend_id":    r.URL.Query().Get("backend_id"),
+		"risk_level":    "",
+		"impact_scope":  "",
+		"resource_cost": "5",
+		"requires_hitl": "",
+		"pii_exposure":  "",
+		"id":            "",
+	}
+	editing := false
+	for _, override := range overrides {
+		if override.ToolName == prefill["tool_name"] && override.BackendID == prefill["backend_id"] {
+			prefill["risk_level"] = override.RiskLevel
+			prefill["impact_scope"] = override.ImpactScope
+			if override.ResourceCost > 0 {
+				prefill["resource_cost"] = fmt.Sprintf("%d", override.ResourceCost)
+			}
+			if override.RequiresHITL {
+				prefill["requires_hitl"] = "on"
+			}
+			if override.PIIExposure {
+				prefill["pii_exposure"] = "on"
+			}
+			prefill["id"] = override.ID
+			editing = true
+			break
+		}
+	}
 
 	data := map[string]interface{}{
 		"User":      user,
 		"Overrides": overrides,
-		"Prefill": map[string]string{
-			"tool_name":  r.URL.Query().Get("tool_name"),
-			"backend_id": r.URL.Query().Get("backend_id"),
-		},
+		"Backends":  backends,
+		"Prefill":   prefill,
+		"Editing":   editing,
 	}
 
 	if err := h.templates.ExecuteTemplate(w, "admin_enforcer_overrides.html", data); err != nil {

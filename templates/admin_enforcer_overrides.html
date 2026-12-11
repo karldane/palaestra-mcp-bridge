@@ -2,6 +2,12 @@
 {{template "head" .}}
 {{template "nav" .}}
 <div class="container">
+  <style>
+    .override-table-wrap { overflow-x: auto; }
+    .override-table { min-width: 760px; }
+    .override-actions { white-space: nowrap; }
+    .override-actions .btn { margin-right: 0.25rem; }
+  </style>
   <h1>Enforcer Overrides</h1>
 
   <div class="card">
@@ -11,7 +17,8 @@
     </div>
     <p class="text-muted">Overrides replace self-reported or inferred safety profiles for specific tool+backend combinations.</p>
 
-    <table>
+    <div class="override-table-wrap">
+    <table class="override-table">
       <thead>
         <tr>
           <th>Tool</th>
@@ -44,7 +51,8 @@
           <td>{{.ResourceCost}}</td>
           <td>{{if .RequiresHITL}}<span class="badge badge-admin">Yes</span>{{else}}<span class="text-muted">No</span>{{end}}</td>
           <td>{{if .PIIExposure}}<span class="badge badge-disabled">Yes</span>{{else}}<span class="text-muted">No</span>{{end}}</td>
-          <td>
+          <td class="override-actions">
+            <a class="btn btn-sm btn-secondary" href="/web/admin/enforcer/profiles/overrides?tool_name={{.ToolName | js}}&backend_id={{.BackendID | js}}">Edit</a>
             <button class="btn btn-sm btn-danger" onclick="deleteOverride('{{.ToolName}}', '{{.BackendID}}')">Delete</button>
           </td>
         </tr>
@@ -55,11 +63,13 @@
         {{end}}
       </tbody>
     </table>
+    </div>
   </div>
 
   <div class="card">
-    <h2>Create New Override</h2>
+    <h2>{{if .Editing}}Edit Override{{else}}Create New Override{{end}}</h2>
       <form method="POST" action="/web/admin/enforcer/profiles/override/create">
+      <input type="hidden" name="id" value="{{.Prefill.id}}">
       <div class="grid-2">
         <div>
           <label>Tool Name</label>
@@ -67,16 +77,21 @@
         </div>
         <div>
           <label>Backend ID</label>
-          <input type="text" name="backend_id" required placeholder="e.g., aws" value="{{.Prefill.backend_id}}">
+          <select name="backend_id" required>
+            <option value="">Select backend...</option>
+            {{range .Backends}}
+            <option value="{{.ID}}"{{if eq .ID $.Prefill.backend_id}} selected{{end}}>{{.ID}}</option>
+            {{end}}
+          </select>
         </div>
         <div>
           <label>Operation Risk Level</label>
           <select name="risk_level" required>
             <option value="">Select...</option>
-            <option value="low">Low</option>
-            <option value="medium">Medium</option>
-            <option value="high">High</option>
-            <option value="critical">Critical</option>
+            <option value="low"{{if eq .Prefill.risk_level "low"}} selected{{end}}>Low</option>
+            <option value="medium"{{if eq .Prefill.risk_level "medium"}} selected{{end}}>Medium</option>
+            <option value="high"{{if eq .Prefill.risk_level "high"}} selected{{end}}>High</option>
+            <option value="critical"{{if eq .Prefill.risk_level "critical"}} selected{{end}}>Critical</option>
           </select>
           <small class="text-muted">Controls the risk-token multiplier: low 1×, medium 2×, high 4×. Critical is reserved for the strongest safety classification.</small>
         </div>
@@ -84,29 +99,30 @@
           <label>Impact Scope</label>
           <select name="impact_scope" required>
             <option value="">Select...</option>
-            <option value="read">Read</option>
-            <option value="write">Write</option>
-            <option value="delete">Delete</option>
-            <option value="admin">Admin</option>
+            <option value="read"{{if eq .Prefill.impact_scope "read"}} selected{{end}}>Read</option>
+            <option value="write"{{if eq .Prefill.impact_scope "write"}} selected{{end}}>Write</option>
+            <option value="delete"{{if eq .Prefill.impact_scope "delete"}} selected{{end}}>Delete</option>
+            <option value="admin"{{if eq .Prefill.impact_scope "admin"}} selected{{end}}>Admin</option>
           </select>
         </div>
         <div>
           <label>Base Rate-Limit Cost (1-10)</label>
-          <input type="number" name="resource_cost" value="5" min="1" max="10">
+          <input type="number" name="resource_cost" value="{{.Prefill.resource_cost}}" min="1" max="10">
           <small class="text-muted">All calls consume this many resource tokens; writes and deletes also consume risk tokens after applying the operation-risk multiplier.</small>
         </div>
       </div>
       <div class="form-row" style="margin-top:0.5rem;">
         <label class="checkbox-label">
-          <input type="checkbox" name="requires_hitl"> Requires Human-in-the-Loop (HITL)
+          <input type="checkbox" name="requires_hitl"{{if eq .Prefill.requires_hitl "on"}} checked{{end}}> Requires Human-in-the-Loop (HITL)
         </label>
       </div>
       <div class="form-row">
         <label class="checkbox-label">
-          <input type="checkbox" name="pii_exposure"> PII Exposure
+          <input type="checkbox" name="pii_exposure"{{if eq .Prefill.pii_exposure "on"}} checked{{end}}> PII Exposure
         </label>
       </div>
-      <button type="submit" class="btn btn-primary">Create Override</button>
+      <button type="submit" class="btn btn-primary">{{if .Editing}}Save Override{{else}}Create Override{{end}}</button>
+      {{if .Editing}}<a href="/web/admin/enforcer/profiles/overrides" class="btn btn-secondary">Cancel</a>{{end}}
     </form>
   </div>
 </div>
