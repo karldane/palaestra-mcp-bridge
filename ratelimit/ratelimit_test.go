@@ -531,6 +531,21 @@ func TestBucketManagerSetConfigUpdatesExistingBuckets(t *testing.T) {
 	}
 }
 
+func TestGetRiskMultiplierAcceptsProfileRiskLabels(t *testing.T) {
+	tests := map[string]int{
+		"low":      1,
+		"med":      2,
+		"medium":   2,
+		"high":     4,
+		"critical": 4,
+	}
+	for risk, want := range tests {
+		if got := GetRiskMultiplier(risk); got != want {
+			t.Errorf("GetRiskMultiplier(%q) = %d, want %d", risk, got, want)
+		}
+	}
+}
+
 func TestGetAllBuckets(t *testing.T) {
 	mgr := NewBucketManager()
 	mgr.SetConfig("slack", "risk", 100, 20)

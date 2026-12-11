@@ -16,9 +16,9 @@
         <tr>
           <th>Tool</th>
           <th>Backend</th>
-          <th>Risk</th>
+          <th>Operation Risk</th>
           <th>Impact</th>
-          <th>Cost</th>
+          <th>Base Rate-Limit Cost</th>
           <th>HITL</th>
           <th>PII</th>
           <th>Actions</th>
@@ -70,7 +70,7 @@
           <input type="text" name="backend_id" required placeholder="e.g., aws" value="{{.Prefill.backend_id}}">
         </div>
         <div>
-          <label>Risk Level</label>
+          <label>Operation Risk Level</label>
           <select name="risk_level" required>
             <option value="">Select...</option>
             <option value="low">Low</option>
@@ -78,6 +78,7 @@
             <option value="high">High</option>
             <option value="critical">Critical</option>
           </select>
+          <small class="text-muted">Controls the risk-token multiplier: low 1×, medium 2×, high 4×. Critical is reserved for the strongest safety classification.</small>
         </div>
         <div>
           <label>Impact Scope</label>
@@ -90,8 +91,9 @@
           </select>
         </div>
         <div>
-          <label>Resource Cost (1-10)</label>
+          <label>Base Rate-Limit Cost (1-10)</label>
           <input type="number" name="resource_cost" value="5" min="1" max="10">
+          <small class="text-muted">All calls consume this many resource tokens; writes and deletes also consume risk tokens after applying the operation-risk multiplier.</small>
         </div>
       </div>
       <div class="form-row" style="margin-top:0.5rem;">

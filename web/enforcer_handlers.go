@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mcp-bridge/mcp-bridge/enforcer"
+	rl "github.com/mcp-bridge/mcp-bridge/ratelimit"
 	"github.com/mcp-bridge/mcp-bridge/store"
 )
 
@@ -738,6 +739,16 @@ func (h *EnforcerHandler) BackendToolProfilesHandler(w http.ResponseWriter, r *h
 		}
 	}
 
+	var rateLimitConfig enforcer.RateLimitConfigDisplay
+	if h.enforcer != nil {
+		for _, config := range h.enforcer.GetRateLimitConfigs() {
+			if config.BackendID == backendID {
+				rateLimitConfig = config
+				break
+			}
+		}
+	}
+
 	var views []map[string]interface{}
 	for _, p := range profiles {
 		override := overrideMap[p.ToolName]
@@ -747,19 +758,30 @@ func (h *EnforcerHandler) BackendToolProfilesHandler(w http.ResponseWriter, r *h
 		} else {
 			effectiveRisk = p.RiskLevel
 		}
+		effectiveImpact := p.ImpactScope
+		effectiveCost := p.ResourceCost
+		if override != nil {
+			effectiveImpact = override.ImpactScope
+			effectiveCost = override.ResourceCost
+		}
+		effect := calculateRateLimitEffect(effectiveRisk, effectiveImpact, effectiveCost, rateLimitConfig)
 
 		view := map[string]interface{}{
-			"ToolName":      p.ToolName,
-			"RiskLevel":     p.RiskLevel,
-			"ImpactScope":   p.ImpactScope,
-			"ResourceCost":  p.ResourceCost,
-			"RequiresHITL":  p.RequiresHITL,
-			"PIIExposure":   p.PIIExposure,
-			"Idempotent":    p.Idempotent,
-			"HasOverride":   override != nil,
-			"EffectiveRisk": effectiveRisk,
-			"Override":      override,
-			"ScannedAt":     p.ScannedAt,
+			"ToolName":         p.ToolName,
+			"RiskLevel":        p.RiskLevel,
+			"ImpactScope":      effectiveImpact,
+			"ResourceCost":     effectiveCost,
+			"RiskCharge":       effect.RiskCharge,
+			"ResourceCharge":   effect.ResourceCharge,
+			"RiskCapacity":     effect.RiskCapacity,
+			"ResourceCapacity": effect.ResourceCapacity,
+			"RequiresHITL":     p.RequiresHITL,
+			"PIIExposure":      p.PIIExposure,
+			"Idempotent":       p.Idempotent,
+			"HasOverride":      override != nil,
+			"EffectiveRisk":    effectiveRisk,
+			"Override":         override,
+			"ScannedAt":        p.ScannedAt,
 		}
 		views = append(views, view)
 	}
@@ -773,6 +795,23 @@ func (h *EnforcerHandler) BackendToolProfilesHandler(w http.ResponseWriter, r *h
 
 	if err := h.templates.ExecuteTemplate(w, "admin_enforcer_profiles_backend.html", data); err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
+	}
+}
+
+type rateLimitEffect struct {
+	RiskCharge       int
+	ResourceCharge   int
+	RiskCapacity     int
+	ResourceCapacity int
+}
+
+func calculateRateLimitEffect(riskLevel, impactScope string, baseCost int, config enforcer.RateLimitConfigDisplay) rateLimitEffect {
+	riskCharge, resourceCharge := rl.CalculateCost(baseCost, riskLevel, impactScope)
+	return rateLimitEffect{
+		RiskCharge:       riskCharge,
+		ResourceCharge:   resourceCharge,
+		RiskCapacity:     config.RiskCapacity,
+		ResourceCapacity: config.ResCapacity,
 	}
 }
 
@@ -815,6 +854,13 @@ func (h *EnforcerHandler) OverrideCreateHandler(w http.ResponseWriter, r *http.R
 
 	hitl := r.FormValue("requires_hitl") == "on"
 	pii := r.FormValue("pii_exposure") == "on"
+	resourceCost := parseInt(r.FormValue("resource_cost"))
+	if resourceCost < 1 {
+		resourceCost = 1
+	}
+	if resourceCost > 10 {
+		resourceCost = 10
+	}
 
 	override := enforcer.EnforcerOverrideRow{
 		ID:           r.FormValue("id"),
@@ -822,7 +868,7 @@ func (h *EnforcerHandler) OverrideCreateHandler(w http.ResponseWriter, r *http.R
 		BackendID:    r.FormValue("backend_id"),
 		RiskLevel:    r.FormValue("risk_level"),
 		ImpactScope:  r.FormValue("impact_scope"),
-		ResourceCost: 5,
+		ResourceCost: resourceCost,
 		RequiresHITL: hitl,
 		PIIExposure:  pii,
 		CreatedAt:    time.Now(),

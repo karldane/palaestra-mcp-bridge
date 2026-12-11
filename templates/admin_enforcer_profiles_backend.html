@@ -15,16 +15,18 @@
         <a href="/web/admin/enforcer/profiles/overrides" class="btn btn-sm btn-secondary">All Overrides</a>
       </div>
     </div>
+    <p class="text-muted">Calculated effect shows tokens consumed by one call against this backend's current default bucket capacity. Active per-user overrides may change the effective capacity.</p>
 
     {{if .Profiles}}
     <table>
       <thead>
         <tr>
           <th>Tool</th>
-          <th>Risk</th>
+          <th>Operation Risk</th>
           <th>Effective</th>
           <th>Impact</th>
-          <th>Cost</th>
+          <th>Base Cost</th>
+          <th>Calculated Rate-Limit Effect</th>
           <th>HITL</th>
           <th>PII</th>
           <th>Idemp</th>
@@ -57,6 +59,11 @@
           </td>
           <td><span class="badge badge-admin">{{.ImpactScope}}</span></td>
           <td>{{.ResourceCost}}</td>
+          <td>
+            <span class="mono">Risk: {{.RiskCharge}} / {{.RiskCapacity}} tokens</span><br>
+            <span class="mono">Resource: {{.ResourceCharge}} / {{.ResourceCapacity}} tokens</span>
+            <small class="text-muted" style="display:block;">per call / current bucket capacity</small>
+          </td>
           <td>{{if .RequiresHITL}}<span class="badge badge-admin">Yes</span>{{else}}<span class="text-muted">No</span>{{end}}</td>
           <td>{{if .PIIExposure}}<span class="badge badge-disabled">Yes</span>{{else}}<span class="text-muted">No</span>{{end}}</td>
           <td>{{if .Idempotent}}<span class="badge badge-enabled">Yes</span>{{else}}<span class="text-muted">No</span>{{end}}</td>

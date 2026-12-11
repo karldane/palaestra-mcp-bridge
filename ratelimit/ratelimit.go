@@ -7,9 +7,11 @@ import (
 )
 
 var riskMultipliers = map[string]int{
-	"low":  1,
-	"med":  2,
-	"high": 4,
+	"low":      1,
+	"med":      2,
+	"medium":   2,
+	"high":     4,
+	"critical": 4,
 }
 
 var impactScopesRequiringRisk = map[string]bool{

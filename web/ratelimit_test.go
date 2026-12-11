@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/mcp-bridge/mcp-bridge/enforcer"
 	"github.com/mcp-bridge/mcp-bridge/store"
 )
 
@@ -72,5 +73,41 @@ func TestAdminRateLimits_UpdatePersistsConfiguration(t *testing.T) {
 	}
 	if !foundRisk {
 		t.Fatal("expected persisted Atlassian risk configuration")
+	}
+}
+
+func TestCalculateRateLimitEffect_ShowsChargesAndBucketCapacity(t *testing.T) {
+	effect := calculateRateLimitEffect("medium", "write", 5, enforcer.RateLimitConfigDisplay{
+		BackendID: "atlassian", RiskCapacity: 100, ResCapacity: 200,
+	})
+
+	if effect.RiskCharge != 10 || effect.ResourceCharge != 5 {
+		t.Fatalf("unexpected charges: %+v", effect)
+	}
+	if effect.RiskCapacity != 100 || effect.ResourceCapacity != 200 {
+		t.Fatalf("unexpected capacities: %+v", effect)
+	}
+}
+
+func TestOverrideCreateHandlerPersistsSubmittedRateLimitCost(t *testing.T) {
+	h, st, cleanup := testHandlerWithEnforcerSetup(t)
+	defer cleanup()
+
+	handler := NewEnforcerHandler(h.Enforcer, h.Templates, h.Store)
+	req := httptest.NewRequest(http.MethodPost, "/web/admin/enforcer/profiles/override/create",
+		strings.NewReader("tool_name=atlassian_update_issue&backend_id=atlassian&risk_level=medium&impact_scope=write&resource_cost=7"))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rr := httptest.NewRecorder()
+	handler.OverrideCreateHandler(rr, req)
+
+	if rr.Code != http.StatusSeeOther {
+		t.Fatalf("expected 303, got %d", rr.Code)
+	}
+	overrides, err := store.NewEnforcerStore(st.DB()).ListOverrides()
+	if err != nil {
+		t.Fatalf("ListOverrides: %v", err)
+	}
+	if len(overrides) != 1 || overrides[0].ResourceCost != 7 {
+		t.Fatalf("expected persisted resource cost 7, got %+v", overrides)
 	}
 }

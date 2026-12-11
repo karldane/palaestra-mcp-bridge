@@ -44,13 +44,14 @@
       </div>
       
       <div class="form-row">
-        <label for="severity">Severity</label>
+        <label for="severity">Policy Decision Severity</label>
         <select id="severity" name="severity">
           <option value="CRITICAL" {{if eq .Policy.Severity "CRITICAL"}}selected{{end}}>CRITICAL</option>
           <option value="HIGH" {{if eq .Policy.Severity "HIGH"}}selected{{end}}>HIGH</option>
           <option value="MEDIUM" {{if eq .Policy.Severity "MEDIUM"}}selected{{end}}>MEDIUM</option>
           <option value="LOW" {{if eq .Policy.Severity "LOW"}}selected{{end}}>LOW</option>
         </select>
+        <small class="text-muted">Describes the policy decision or alert importance. It does not determine rate-limit token consumption.</small>
       </div>
       
       <div class="form-row">
